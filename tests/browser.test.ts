@@ -1,0 +1,218 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import * as fc from "fast-check";
+import {
+    after, always, browser, button, click, disabled, eventually, expectVisible, Failure, field, fill,
+    hidden, never, next, noConsoleErrors, noFailedRequests, noPageErrors, requestsExcept, role,
+    link, press, property, select, text, until, visible, when, within
+} from "bushwack";
+import { webview } from "bushwack/bun";
+
+let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });
+let url = server.url.href;
+let driver = webview();
+let save = button("Save");
+let progress = role("progressbar");
+let edit = [fill(field("First name"), "Ada"), click(save)];
+let diagnostics = [noConsoleErrors, noPageErrors, noFailedRequests] as const;
+let saving = property("Save is disabled during progress", when(visible(progress), disabled(save)));
+let properties = [
+    ...diagnostics,
+    property("Save shows progress", after(click(save), eventually(visible(progress)).within(500))),
+    saving,
+    property("Save completes", after(click(save), eventually(visible(text("Saved Ada"))).within(1000))),
+    property("Stay on site", always(state => state.url.startsWith(url))),
+    property("Cancel hides progress", after(click(button("Cancel")), next(hidden(progress))))
+] as const;
+afterAll(() => server.stop(true));
+
+describe("browser", () => {
+    test("rejects duplicate names across groups before running", () => {
+        let extra = [property("No console errors", always(visible(save)))];
+
+        expect(() => browser({ driver, url, properties: [...diagnostics, ...extra] }))
+            .toThrow('Duplicate property name "No console errors"');
+    });
+
+    test("rejects blank property names", () => {
+        expect(() => browser({ driver, url, properties: [property("  ", always(visible(save)))] }))
+            .toThrow("non-empty name");
+    });
+});
+
+describe("run", () => {
+    test("captures a transient spinner, populated field and untriggered rules", async () => {
+        let report = ".output/profile.html";
+        let sut = browser({ driver, url, properties, report });
+
+        let result = await sut.run([...edit, expectVisible(text("Saved Ada"))]);
+
+        let trace = result.runs[0]!;
+        expect(trace.untriggered).toEqual(["Cancel hides progress"]);
+        expect(trace.hits[saving.name]).toBeGreaterThan(0);
+        expect(trace.frames[1]!.image).toStartWith("iVBOR");
+        let html = await readFile(report, "utf8");
+        expect(html).toContain("Saved Ada");
+        expect(html).toContain(saving.name);
+        expect(html).toContain("No console errors");
+    });
+
+    test("waits for outstanding properties after the final action", async () => {
+        let sut = browser({ driver, url, properties: [
+            property("Transition", after(click(save), next(visible(progress)))),
+            property("Remains disabled", after(click(save), until(disabled(save), visible(text("Saved Ada"))).within(1000))),
+            property("Finished", after(click(save), eventually(visible(text("Saved Ada"))).within(1000)))
+        ] });
+
+        await sut.run(edit);
+    });
+
+    test("fails if the loading indicator is missing", async () => {
+        let sut = browser({ driver, url: url + "broken", properties });
+
+        await expect(sut.run(edit)).rejects.toThrow("Save shows progress — eventually timed out");
+    });
+
+    test("detects a transient forbidden state", async () => {
+        let sut = browser({ driver, url, properties: [property("Progress is forbidden", never(visible(progress)))] });
+
+        await expect(sut.run(edit)).rejects.toThrow("forbidden");
+    });
+
+    test("keeps checking after full document navigation", async () => {
+        let sut = browser({ driver, url, properties: [
+            property("Navigated", after(click(link("More")), eventually(visible(button("Edit"))).within(1500)))
+        ] });
+
+        await sut.run([click(link("More")), click(button("Edit")), expectVisible(field("Name"))]);
+    });
+
+    test("observes unchanged state and supports keyboard and select actions", async () => {
+        let sut = browser({ driver, url, properties: [
+            property("Unchanged", after(click(button("Store")), next(visible(save))))
+        ] });
+
+        await sut.run([
+            click(button("Store")),
+            select(field("Color"), "blue"), expectVisible(text("Selected blue")),
+            press(field("First name"), "Enter"), expectVisible(text("Pressed Enter"))
+        ]);
+    });
+
+    for (let [label, rule, message] of [
+        ["Log", noConsoleErrors, "Bad log"], ["Crash", noPageErrors, "Bad script"], ["Request", noFailedRequests, "503"]
+    ] as const) {
+        test("reports " + label + " diagnostics", async () => {
+            let sut = browser({ driver, url, properties: [rule] });
+
+            let failure = await capture(sut.run([click(button(label))]));
+            expect(failure.trace.failure).toStartWith(rule.name + " — ");
+            expect(failure.trace.failure).toContain(message);
+        });
+    }
+
+    test("allows expected HTTP responses", async () => {
+        let sut = browser({ driver, url, properties: [requestsExcept(event => event.status == 503)] });
+
+        await sut.run([click(button("Request"))]);
+    });
+
+    test("restarts browser and resets fixture between generated cases", async () => {
+        let resets = 0;
+        let sut = browser({ driver, url, reset() { resets++; }, properties: [property("Isolated", never(visible(text("Dirty"))))] });
+
+        let result = await sut.run(fc.constant([click(within(role("main"), button("Store")))]), { runs: 2 });
+
+        expect(result.runs.length).toBe(2);
+        expect(resets).toBe(2);
+    });
+
+    test("shrinks generated input to reproduce the same error", async () => {
+        let sut = browser({ driver, url, properties: [noConsoleErrors] });
+
+        let failure = await capture(sut.run(fc.integer({ min: 1, max: 100 }).map(value =>
+            [fill(field("First name"), String(value)), click(button("Log"))]), { seed: 42 }));
+
+        expect(failure.trace.steps[0]).toEqual(fill(field("First name"), "1"));
+        expect(failure.result.runs.length).toBeGreaterThan(1);
+    }, 30000);
+});
+
+describe("explore", () => {
+    test("discovers inputs and honors custom values and exclusions after setup", async () => {
+        let sut = browser({ driver, url: url + "explore", properties: [noConsoleErrors] });
+
+        let result = await sut.explore({
+            setup: [click(button("Edit"))], steps: 1,
+            inputs: [[field("Name"), fc.constant("Ada")]], exclude: [button("Log")]
+        });
+
+        expect(result.runs[0]!.steps[1]).toEqual(fill(field("Name"), "Ada"));
+    });
+
+    test("minimizes the concrete trace and replays from disk", async () => {
+        let report = ".output/failure.html";
+        let sut = browser({ driver, url: url + "explore", properties: [noConsoleErrors], report });
+
+        let failure = await capture(sut.explore({ setup: [click(button("Edit"))], steps: 3, seed: 42 }));
+        let steps = JSON.parse(await readFile(report + ".json", "utf8"));
+
+        expect(steps).toEqual(failure.trace.steps);
+        expect(steps).toHaveLength(2);
+        let replay = browser({ driver, url: url + "explore", properties: [noConsoleErrors] });
+        await expect(replay.replay(steps)).rejects.toThrow("No console errors — Bad log");
+    }, 30000);
+});
+
+async function capture(promise: Promise<unknown>) {
+    try {
+        await promise;
+    } catch (error) {
+        if (error instanceof Failure)
+            return error;
+        throw error;
+    }
+    throw new Error("Expected a failing test");
+}
+
+async function serve(request: Request) {
+    let { pathname: path, search } = new URL(request.url);
+    if (path == "/slow.js") {
+        await Bun.sleep(150);
+        return new Response("", { headers: { "content-type": "text/javascript" } });
+    }
+
+    if (path == "/fail")
+        return new Response("Unavailable", { status: 503 });
+
+    let page = path == "/explore" ? `
+        ${search == "?slow" ? '<script src="/slow.js"></script>' : ""}
+        <button onclick="this.remove();document.querySelector('main').hidden=false">Edit</button>
+        <main hidden><label>Name<input></label><button onclick="console.error('Bad log')">Log</button></main>`
+        : `
+        <main>
+            <label>First name<input onkeydown="if(event.key=='Enter')document.querySelector('p').textContent='Pressed Enter'"></label>
+            <a href="/explore?slow">More</a>
+            <label>Color<select onchange="document.querySelector('p').textContent='Selected '+this.value"><option>red</option><option>blue</option></select></label>
+            <button onclick="save(this)">Save</button>
+            <button onclick="console.error('Bad log')">Log</button>
+            <button onclick="throw Error('Bad script')">Crash</button>
+            <button onclick="fetch('/fail')">Request</button>
+            <button onclick="localStorage.dirty=1">Store</button>
+            <progress hidden></progress><p></p>
+        </main>
+        <script>
+            if (localStorage.dirty) document.querySelector("p").textContent="Dirty";
+            function save(button) {
+                button.disabled = true;
+                let bar = document.querySelector("progress");
+                bar.hidden = ${path == "/broken"};
+                setTimeout(() => {
+                    bar.hidden = true;
+                    button.disabled = false;
+                    document.querySelector("p").textContent = "Saved " + document.querySelector("input").value;
+                }, 120);
+            }
+        </script>`;
+    return new Response('<link rel="icon" href="data:,">' + page, { headers: { "content-type": "text/html" } });
+}

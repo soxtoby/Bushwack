@@ -1,0 +1,41 @@
+import { $ } from "bun";
+import { test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("The installed package supplies types and drives Chrome from Bun and Node", async () => {
+    // Keep the consumer outside the checkout so source aliases and local dependencies cannot mask missing files.
+    let directory = await mkdtemp(join(tmpdir(), "bushwack-consumer-"));
+    let server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response('<button onclick="this.textContent=123">Go</button>', {
+            headers: { "Content-Type": "text/html" }
+        })
+    });
+
+    try {
+        await $`bun pm pack --filename ${join(directory, "bushwack.tgz")}`.quiet();
+        await writeFile(join(directory, "package.json"), JSON.stringify({
+            private: true,
+            type: "module",
+            dependencies: { bushwack: "file:./bushwack.tgz" }
+        }));
+        await writeFile(join(directory, "consumer.mjs"), `
+            import { browser, button, click, expectVisible, text } from "bushwack";
+            import { webview } from "bushwack/bun";
+
+            let ui = browser({ driver: webview(), url: ${JSON.stringify(server.url.href)} });
+            await ui.run([click(button("Go")), expectVisible(text("123"))]);
+        `);
+
+        await $`bun install --prefer-offline --ignore-scripts`.cwd(directory);
+        await $`bun check --strict --allowJs --checkJs --module NodeNext --moduleResolution NodeNext consumer.mjs`.cwd(directory);
+        await $`bun consumer.mjs`.cwd(directory);
+        await $`node consumer.mjs`.cwd(directory);
+    } finally {
+        server.stop(true);
+        await rm(directory, { recursive: true, force: true });
+    }
+}, 60000);

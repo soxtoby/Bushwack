@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manly ferry · Portside</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./booking.ts"></script>
+</head>
+<body>
+    <header>
+        <svg aria-hidden="true" width="37" height="32" viewBox="0 0 37 32" fill="none">
+            <path d="M1 19h16V0zM20 19h15L20 5z" fill="currentColor"/>
+            <path d="M1 23h35l-6 6H8z" fill="#087f83"/>
+        </svg>
+        Portside
+        <span>Demo booking</span>
+    </header>
+    <main>
+        <div class="route">
+            <h1>Circular Quay<br>to Manly</h1>
+            <p>One way · 30 min crossing</p>
+        </div>
+        <form>
+            <div class="trip">
+                <fieldset>
+                    <legend>Departure</legend>
+                    <div class="times">
+                        <button type="button" aria-pressed="true">9:00 am</button>
+                        <button type="button" aria-pressed="false">11:30 am</button>
+                        <button type="button" aria-pressed="false">2:00 pm</button>
+                    </div>
+                </fieldset>
+                <h2>Passengers</h2>
+                <div class="row">
+                    <div>Adults<small>$12 each</small></div>
+                    <div class="stepper">
+                        <button type="button" aria-label="Remove adult">−</button>
+                        <output aria-label="Adults">1</output>
+                        <button type="button" aria-label="Add adult">+</button>
+                    </div>
+                </div>
+                <div class="row">
+                    <div>Children<small>$6 each</small></div>
+                    <div class="stepper">
+                        <button type="button" aria-label="Remove child">−</button>
+                        <output aria-label="Children">0</output>
+                        <button type="button" aria-label="Add child">+</button>
+                    </div>
+                </div>
+            </div>
+            <section aria-label="Ticket">
+                <h2 id="title">Your ticket</h2>
+                <p id="summary"></p>
+                <div class="total"><span>Total</span><strong id="fare"></strong></div>
+                <label for="passenger">Lead passenger</label>
+                <input id="passenger" autocomplete="off" placeholder="Full name" required maxlength="50">
+                <button type="submit">Book ferry</button>
+                <progress aria-label="Booking" hidden></progress>
+                <p role="alert" hidden>Booking failed. Please try again.</p>
+                <button type="reset" hidden>Book another trip</button>
+            </section>
+        </form>
+    </main>
+</body>
+</html>

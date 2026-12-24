@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["bun"],
+    "paths": {
+      "bushwack": ["./src/index.ts"],
+      "bushwack/bun": ["./src/bun.ts"]
+    },
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src", "tests", "integration", "examples", "vitest.config.ts"]
+}

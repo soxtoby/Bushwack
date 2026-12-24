@@ -1,0 +1,111 @@
+export interface RoleOptions {
+    name?: string;
+    selected?: boolean;
+    checked?: boolean;
+    pressed?: boolean;
+    expanded?: boolean;
+    level?: number;
+    busy?: boolean;
+}
+
+export interface Locator {
+    by: "role" | "label" | "text" | "testId";
+    value: string;
+    options?: RoleOptions;
+    scope?: Locator;
+}
+
+export let role = (value: string, options?: RoleOptions): Locator => ({ by: "role", value, options });
+export let button = (accessibleName: string) => role("button", { name: accessibleName });
+export let link = (accessibleName: string) => role("link", { name: accessibleName });
+export let dialog = (accessibleName: string) => role("dialog", { name: accessibleName });
+export let field = (value: string): Locator => ({ by: "label", value });
+export let text = (value: string): Locator => ({ by: "text", value });
+export let testId = (value: string): Locator => ({ by: "testId", value });
+export let within = (scope: Locator, target: Locator): Locator => ({ ...target, scope });
+
+export type Action =
+    | { kind: "click"; target: Locator }
+    | { kind: "fill" | "press" | "select"; target: Locator; value: string };
+
+export type Step = Action | { kind: "expect"; condition: Condition };
+export let click = (target: Locator): Action => ({ kind: "click", target });
+export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
+export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
+export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
+
+export interface Condition {
+    kind: "visible" | "hidden" | "disabled" | "enabled";
+    target: Locator;
+}
+
+export let visible = (target: Locator): Condition => ({ kind: "visible", target });
+export let hidden = (target: Locator): Condition => ({ kind: "hidden", target });
+export let disabled = (target: Locator): Condition => ({ kind: "disabled", target });
+export let enabled = (target: Locator): Condition => ({ kind: "enabled", target });
+export let expectState = (condition: Condition): Step => ({ kind: "expect", condition });
+export let expectVisible = (target: Locator) => expectState(visible(target));
+
+export interface State {
+    url: string;
+    text: string;
+    timeMs: number;
+}
+
+export type Predicate = Condition | ((state: State) => boolean);
+export type Requirement =
+    | { kind: "next"; condition: Predicate }
+    | { kind: "eventually"; condition: Predicate; timeoutMs: number }
+    | { kind: "until"; condition: Predicate; end: Predicate; timeoutMs: number };
+
+export interface Diagnostic {
+    kind: "console" | "exception" | "http" | "network";
+    message: string;
+    url?: string;
+    status?: number;
+}
+
+export type Formula = Requirement
+    | { kind: "always" | "never"; condition: Predicate }
+    | { kind: "after"; action: Action; then: Requirement }
+    | { kind: "when"; condition: Predicate; then: Predicate }
+    | { kind: "diagnostic"; accepts: (event: Diagnostic) => boolean };
+
+export interface Property {
+    readonly name: string;
+    readonly formula: Formula;
+}
+
+export function property(propertyName: string, formula: Formula): Property {
+    return { name: propertyName, formula };
+}
+
+export let always = (condition: Predicate): Formula => ({ kind: "always", condition });
+export let never = (condition: Predicate): Formula => ({ kind: "never", condition });
+export let next = (condition: Predicate): Requirement => ({ kind: "next", condition });
+export let eventually = (condition: Predicate) => ({
+    within: (timeoutMs: number): Requirement => ({ kind: "eventually", condition, timeoutMs: duration(timeoutMs) })
+});
+export let until = (condition: Predicate, end: Predicate) => ({
+    within: (timeoutMs: number): Requirement => ({ kind: "until", condition, end, timeoutMs: duration(timeoutMs) })
+});
+export let after = (action: Action, then: Requirement): Formula => ({ kind: "after", action, then });
+export let when = (condition: Predicate, then: Predicate): Formula => ({ kind: "when", condition, then });
+
+export let noConsoleErrors = property("No console errors", { kind: "diagnostic", accepts: event => event.kind != "console" });
+export let noPageErrors = property("No uncaught page errors", { kind: "diagnostic", accepts: event => event.kind != "exception" });
+export let noFailedRequests = requestsExcept();
+
+export function requestsExcept(allow: (event: Diagnostic) => boolean = () => false): Property {
+    return property("No failed requests", {
+        kind: "diagnostic",
+        accepts: event => event.kind != "http" && event.kind != "network" || allow(event)
+    });
+}
+
+function duration(timeoutMs: number) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+        throw new RangeError("Expected a positive finite timeout in milliseconds");
+
+    return timeoutMs;
+}
