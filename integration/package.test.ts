@@ -7,6 +7,8 @@ import { join } from "node:path";
 test("The installed package supplies types and drives Chrome from Bun and Node", async () => {
     // Keep the consumer outside the checkout so source aliases and local dependencies cannot mask missing files.
     let directory = await mkdtemp(join(tmpdir(), "bushwack-consumer-"));
+    // Only the parent test process should attach to VS Code's Bun inspector.
+    let { BUN_INSPECT, ...env } = process.env;
     let server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -16,7 +18,7 @@ test("The installed package supplies types and drives Chrome from Bun and Node",
     });
 
     try {
-        await $`bun pm pack --filename ${join(directory, "bushwack.tgz")}`.quiet();
+        await $`bun pm pack --filename ${join(directory, "bushwack.tgz")}`.env(env).quiet();
         await writeFile(join(directory, "package.json"), JSON.stringify({
             private: true,
             type: "module",
@@ -30,10 +32,10 @@ test("The installed package supplies types and drives Chrome from Bun and Node",
             await ui.run([click(button("Go")), expectVisible(text("123"))]);
         `);
 
-        await $`bun install --prefer-offline --ignore-scripts`.cwd(directory);
-        await $`bun check --strict --allowJs --checkJs --module NodeNext --moduleResolution NodeNext consumer.mjs`.cwd(directory);
-        await $`bun consumer.mjs`.cwd(directory);
-        await $`node consumer.mjs`.cwd(directory);
+        await $`bun install --prefer-offline --ignore-scripts`.env(env).cwd(directory);
+        await $`bun check --strict --allowJs --checkJs --module NodeNext --moduleResolution NodeNext consumer.mjs`.env(env).cwd(directory);
+        await $`bun consumer.mjs`.env(env).cwd(directory);
+        await $`node consumer.mjs`.env(env).cwd(directory);
     } finally {
         server.stop(true);
         await rm(directory, { recursive: true, force: true });

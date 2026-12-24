@@ -83,7 +83,7 @@ test("Explore editing", async () => {
 }, 60000);
 ```
 
-Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases and shrinking. Every attempt opens a WebView, clears cookies and origin storage and calls the optional `reset()` hook before navigation. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
+Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases and shrinking. Every attempt opens a WebView, clears cookies and origin storage and calls the optional `reset()` hook before navigation. Overlapping WebView sessions use separate Chrome processes to isolate cookies and storage. Limit test concurrency to fit the available memory and CPU. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
 
 ## What gets checked
 
@@ -109,7 +109,3 @@ await ui.replay(steps);
 ```
 
 Successful calls return `{ seed, runs }`. Inspect each trace's `untriggered` list for rules that never fired. A thrown `Failure` includes `result` and `trace`. Use `regression(error.trace)` for a pasteable scripted example. Generated cases shrink through fast-check. Exploration removes concrete steps in reverse order while preserving the failure. Neither guarantees a globally minimal example.
-
-## Other browsers
-
-Implement the [Driver and Session interfaces](src/driver.ts). Each session owns navigation, condition sampling, locator matching, input, diagnostics and screenshots. The runner handles properties, generation, replay and reports. The included driver targets Chrome through Bun WebView. It operates on the main document only.

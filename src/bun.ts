@@ -3,18 +3,43 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Driver, Session } from "./driver.js";
 
+// Bun shares a Chrome profile across WebViews in one process, even across drivers.
+let active: Session | undefined;
+
 export function webview(): Driver {
     return {
         async connect() {
-            return process.versions.bun ? (await import("./webview.js")).connect() : subprocess();
+            if (!process.versions.bun)
+                return subprocess();
+
+            let { connect } = await import("./webview.js");
+            if (active)
+                return subprocess();
+
+            let session = connect();
+            active = session;
+            return {
+                ...session,
+                async close() {
+                    try {
+                        await session.close();
+                    } finally {
+                        if (active == session)
+                            active = undefined;
+                    }
+                }
+            };
         }
     };
 }
 
 function subprocess(): Session {
     let entry = fileURLToPath(import.meta.url).endsWith(".ts") ? "./worker.ts" : "./worker.js";
-    let worker = spawn("bun", [fileURLToPath(new URL(entry, import.meta.url))], {
-        windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
+    // VS Code's Bun runner sets ?wait=1 for its own process. A worker would wait for a second debugger handshake.
+    let { BUN_INSPECT, ...env } = process.env;
+    let executable = process.versions.bun ? process.execPath : "bun";
+    let worker = spawn(executable, [fileURLToPath(new URL(entry, import.meta.url))], {
+        env, windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
     });
     let lines = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
     let error: Error | undefined;

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test, vi } from "bun:test";
 import { readFile } from "node:fs/promises";
 import * as fc from "fast-check";
 import {
@@ -7,6 +7,9 @@ import {
     link, press, property, select, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
+
+// Each overlapping session launches a separate Chrome process.
+vi.setConfig({ maxConcurrency: 2 });
 
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });
 let url = server.url.href;
@@ -127,6 +130,26 @@ describe("run", () => {
         expect(resets).toBe(2);
     });
 
+    test("isolates storage and cookies across overlapping sessions on the same origin", async () => {
+        let first = await driver.connect();
+        let second = await webview().connect();
+        let watch = { conditions: [], locators: [] };
+        try {
+            await first.open(url + "storage?first", watch);
+            await first.perform(click(button("Store")));
+            await second.open(url + "storage?second", watch);
+            await second.perform(click(button("Check")));
+            expect((await second.read(false)).observations.at(-1)?.text).toContain("empty / empty");
+
+            await second.perform(click(button("Store")));
+            await first.perform(click(button("Check")));
+            expect((await first.read(false)).observations.at(-1)?.text).toContain("first / token=first");
+        } finally {
+            await second.close();
+            await first.close();
+        }
+    });
+
     test("shrinks generated input to reproduce the same error", async () => {
         let sut = browser({ driver, url, properties: [noConsoleErrors] });
 
@@ -184,6 +207,12 @@ async function serve(request: Request) {
 
     if (path == "/fail")
         return new Response("Unavailable", { status: 503 });
+
+    if (path == "/storage")
+        return new Response(`
+            <button onclick="localStorage.item=location.search.slice(1);document.cookie='token='+localStorage.item">Store</button>
+            <button onclick="document.querySelector('p').textContent=(localStorage.item || 'empty') + ' / ' + (document.cookie || 'empty')">Check</button>
+            <p></p>`, { headers: { "content-type": "text/html" } });
 
     let page = path == "/explore" ? `
         ${search == "?slow" ? '<script src="/slow.js"></script>' : ""}
