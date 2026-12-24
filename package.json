@@ -15,7 +15,8 @@
     "test:node": "vitest run",
     "test:package": "bun test ./integration/package.test.ts",
     "example": "bun examples/ferry/server.ts",
-    "test:example": "bun test ./examples/ferry/booking.test.ts",
+    "test:example": "bun examples/ferry/demo.ts",
+    "test:example:verify": "bun test ./examples/ferry/booking.test.ts",
     "prepack": "bun run build"
   },
   "dependencies": {

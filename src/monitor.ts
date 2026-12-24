@@ -2,7 +2,7 @@ import type { Action, Locator, Predicate, Property, Requirement, Step } from "./
 import type { Observation, Reading, Watch } from "./driver.js";
 
 export class Violation extends Error {
-    constructor(readonly property: string, detail: string, readonly reason = detail) {
+    constructor(readonly property: string, readonly detail: string, readonly reason = detail) {
         super(property + " — " + detail);
     }
 }
@@ -70,12 +70,17 @@ export class Monitor {
             for (let { name: propertyName, formula } of this.properties) {
                 if (formula.kind == "always" || formula.kind == "never") {
                     this.hit(propertyName);
-                    if (this.test(formula.condition) != (formula.kind == "always"))
-                        throw new Violation(propertyName, formula.kind + " failed at " + state.url, formula.kind);
+                    let result = this.test(formula.condition);
+                    if (typeof result == "object")
+                        throw new Violation(propertyName, result.failure, formula.kind);
+                    if (result != (formula.kind == "always")) {
+                        let detail = formula.kind == "always" ? "The required condition was false." : "A forbidden condition was true.";
+                        throw new Violation(propertyName, detail, formula.kind);
+                    }
                 } else if (formula.kind == "when" && this.test(formula.condition)) {
                     this.hit(propertyName);
                     if (!this.test(formula.then))
-                        throw new Violation(propertyName, "condition failed at " + state.url, "when");
+                        throw new Violation(propertyName, "The trigger matched, but the required condition was false.", "when");
                 } else if (initial && (formula.kind == "next" || formula.kind == "eventually" || formula.kind == "until")) {
                     this.start(propertyName, formula, state.timeMs);
                 }
@@ -89,7 +94,7 @@ export class Monitor {
             this.checkDeadline(item, timeMs);
     }
 
-    test(condition: Predicate) {
+    test<T>(condition: Predicate<T>): T | boolean {
         if (!this.latest)
             return false;
 
@@ -97,7 +102,7 @@ export class Monitor {
             : !!this.latest.values[this.watch.conditions.indexOf(condition)];
     }
 
-    private register(rule: { condition: Predicate; end?: Predicate; then?: Predicate }) {
+    private register(rule: { condition: Predicate<unknown>; end?: Predicate; then?: Predicate }) {
         for (let value of [rule.condition, rule.end, rule.then]) {
             if (value && typeof value != "function")
                 this.watch.conditions.push(value);
@@ -125,7 +130,7 @@ export class Monitor {
 
         let satisfied = this.test(rule.condition);
         if (rule.kind != "eventually" && !satisfied)
-            throw new Violation(property, rule.kind + " failed at " + state.url);
+            throw new Violation(property, rule.kind == "next" ? "The condition was false at the next observation." : "The condition stopped holding before the end condition was met.", rule.kind);
 
         return rule.kind == "until" || !satisfied;
     }

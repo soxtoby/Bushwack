@@ -110,6 +110,8 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
             await execute(config, session, monitor, trace, steps, choices);
         } catch (error) {
             trace.failure = error instanceof Error ? error.message : String(error);
+            if (error instanceof Violation)
+                trace.violation = { property: error.property, detail: error.detail };
             let frame = trace.frames.at(-1);
             if (frame && config.report)
                 frame.image = await session.screenshot().catch(() => undefined);

@@ -11,16 +11,19 @@ Use Bun 1.5 and Chrome or Chromium. Run `bun install` once. The Bun, Vitest and 
 | `bun check` | Typecheck the library, tests and examples |
 | `bun run test` | Run browser tests under Bun and inspect `.output/profile.html` and `.output/failure.html` |
 | `bun run test:node` | Run Vitest under Node with a Bun worker |
-| `bun run test:example` | Run the ferry tests |
+| `bun test:example` | Find a deliberate child fare bug and print a link to the screenshot report. Exits with code 1 |
+| `bun test:example:verify` | Run all four ferry tests, including replay against the fixed app |
 | `bun run test:package` | Build and install a tarball in a temporary project, check its types and drive Chrome from Bun and Node |
 
 To use a local build in another project, run `bun pm pack` here and install the resulting tarball as a dev dependency there. Install `fast-check@5` alongside it to author generators. The package is ESM. Node runners launch a Bun subprocess via PATH.
 
 ## Ferry booking example
 
-Run `bun run example` and open [Portside](http://127.0.0.1:3000). Pick a departure, add passengers and book a simulated trip. The local server stores nothing.
+Run `bun test:example`. **The failure is intentional.** The [demo](examples/ferry/demo.ts) starts its own server and [generates passenger groups](examples/ferry/fares.ts) until a ticket costs more than the advertised fares.
 
-Run `bun run test:example` from the repository root. The [tests](examples/ferry/booking.test.ts) start their own server on a free port. Open the reports in `.output/ferry/` to inspect each step.
+Open the terminal's **screenshot report** link (`.output/ferry/overcharge.html`). Compare **Open page** with **Click Add child**. The total jumps from $12 to $24. A child costs $6, so the ticket should cost $18. Select **Run 1** to see the original booking before Bushwack shrank the failure to one click.
+
+Run `bun test:example:verify` for the [full passing suite](examples/ferry/booking.test.ts). It checks that the same click fails on the buggy app and passes on the fixed one. Reports are saved in `.output/ferry/`.
 
 | Report | What to look for |
 | --- | --- |
@@ -30,7 +33,7 @@ Run `bun run test:example` from the repository root. The [tests](examples/ferry/
 | `overcharge.html` | Shrinking a fare error to a single click on **Add child** |
 | `replay-bug.html` and `replay-fixed.html` | The same click fails on the buggy version and passes on the normal one |
 
-The two red reports are intentional. [Enable the bug](http://127.0.0.1:3000/?bug=child-fare) and add one child. The total jumps from $12 to $24 instead of $18. The test passes only if Bushwack detects the overcharge and verifies the replay.
+To try it by hand, run `bun run example` and open [Portside](http://127.0.0.1:3000) or [enable the bug](http://127.0.0.1:3000/?bug=child-fare). The local server stores nothing.
 
 ## Write a test
 
@@ -91,6 +94,7 @@ Use the runner's own `test` function. Adjust its timeout to cover browser startu
 - Use `click`, `fill`, `press(target, "Enter")`, `select(target, value)` and `expectState(condition)`. Select changes the DOM value and dispatches input and change events.
 - Conditions include `visible`, `hidden`, `enabled` and `disabled`. Properties also accept synchronous predicates such as `always(state => state.url.startsWith(origin))`. State exposes URL, body text and observation time in milliseconds.
 - `always(p)` and `never(p)` check every sampled state. `when(p, q)` requires q in each sample where p holds. `after(action, requirement)` starts an independent check for every matching action. Matching uses the resolved element and, for input actions, the exact value.
+- An `always` callback can return `{ failure: "Expected $18. The ticket shows $24." }` instead of `false` to explain the mismatch. The report highlights the failed step and check. The trace stores the check name and explanation in `violation.property` and `violation.detail`.
 - `next(p)` checks the next observation (3 second deadline). `eventually(p).within(ms)` requires a matching observation by the deadline. `until(p, end).within(ms)` requires p at every observation before end and requires end by the deadline. Outstanding checks continue after the last action.
 - Observation starts on the first read after navigation. DOM mutations and animation frames capture changes to text, URL and watched conditions. Each action also produces a post-action sample. States that appear and disappear between samples can be missed. A step normally advances after 40 ms without observed changes or pending fetch/XHR. Set `timeoutMs` to change the 4 second settling limit.
 - Diagnostics are opt-in. `noFailedRequests` catches HTTP 400+ responses and non-canceled transport failures. Replace it with `requestsExcept(event => event.status == 401)` to allow expected responses. Both have the same name. `noConsoleErrors` checks console.error and `noPageErrors` checks uncaught exceptions.

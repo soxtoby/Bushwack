@@ -109,6 +109,7 @@ describe("run", () => {
             let sut = browser({ driver, url, properties: [rule] });
 
             let failure = await capture(sut.run([click(button(label))]));
+            expect(failure.trace.violation?.property).toBe(rule.name);
             expect(failure.trace.failure).toStartWith(rule.name + " — ");
             expect(failure.trace.failure).toContain(message);
         });

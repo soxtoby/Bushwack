@@ -52,7 +52,7 @@ export interface State {
     timeMs: number;
 }
 
-export type Predicate = Condition | ((state: State) => boolean);
+export type Predicate<T = boolean> = Condition | ((state: State) => T);
 export type Requirement =
     | { kind: "next"; condition: Predicate }
     | { kind: "eventually"; condition: Predicate; timeoutMs: number }
@@ -66,7 +66,8 @@ export interface Diagnostic {
 }
 
 export type Formula = Requirement
-    | { kind: "always" | "never"; condition: Predicate }
+    | { kind: "always"; condition: Predicate<boolean | { failure: string }> }
+    | { kind: "never"; condition: Predicate }
     | { kind: "after"; action: Action; then: Requirement }
     | { kind: "when"; condition: Predicate; then: Predicate }
     | { kind: "diagnostic"; accepts: (event: Diagnostic) => boolean };
@@ -80,7 +81,7 @@ export function property(propertyName: string, formula: Formula): Property {
     return { name: propertyName, formula };
 }
 
-export let always = (condition: Predicate): Formula => ({ kind: "always", condition });
+export let always = (condition: Predicate<boolean | { failure: string }>): Formula => ({ kind: "always", condition });
 export let never = (condition: Predicate): Formula => ({ kind: "never", condition });
 export let next = (condition: Predicate): Requirement => ({ kind: "next", condition });
 export let eventually = (condition: Predicate) => ({

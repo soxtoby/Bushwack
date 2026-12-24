@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fc from "fast-check";
-import { after, always, browser, button, click, disabled, eventually, expectVisible, Failure, field, fill, noConsoleErrors, noFailedRequests, noPageErrors, property, type Property, role, text, visible, when } from "bushwack";
+import { after, browser, button, click, disabled, eventually, expectVisible, Failure, field, fill, property, type Property, role, text, visible, when } from "bushwack";
 import { webview } from "bushwack/bun";
+import { checkChildFares, childFareBug, correctFare, groups, sharedProperties } from "./fares.js";
 import { serveFerry } from "./server.js";
 
 let server = serveFerry();
@@ -12,13 +13,6 @@ let passenger = field("Lead passenger");
 let progress = visible(role("progressbar", { name: "Booking" }));
 let confirmed = text("Booking confirmed");
 
-let correctFare = property("Total matches passenger fares", always(state => {
-    let party = state.text.match(/(\d+) adults?, (\d+) child/);
-    let total = state.text.match(/Total\s+\$(\d+)/);
-    return !!party && !!total && Number(total[1]) == Number(party[1]) * 12 + Number(party[2]) * 6;
-}));
-
-let sharedProperties = [noConsoleErrors, noFailedRequests, noPageErrors, correctFare];
 let bookingProperties = [
     property("Booking shows progress", after(click(book), eventually(progress).within(500))),
     property("Booking is disabled while in progress", when(progress, disabled(book))),
@@ -66,29 +60,20 @@ test("Explore departure and passenger changes before booking", async () => {
 }, 30000);
 
 test("Shrink a child overcharge and replay it against both versions", async () => {
-    let bug = { query: "?bug=child-fare" };
-    let broken = ferry("overcharge", bug);
-    let failure = await broken.run(groups(), { seed: 7 }).catch((error: unknown) => error);
+    let failure = await checkChildFares(server.url).catch((error: unknown) => error);
     if (!(failure instanceof Failure))
         throw new Error("The child fare bug went undetected");
 
     expect(failure.message).toContain(correctFare.name);
+    expect(failure.trace.violation).toEqual({
+        property: correctFare.name,
+        detail: "Expected $18 for 1 adult and 1 child. The ticket shows $24."
+    });
     expect(failure.result.runs[0]!.steps.length).toBeGreaterThan(failure.trace.steps.length);
     expect(failure.trace.steps).toEqual([click(button("Add child"))]);
-    await expect(ferry("replay-bug", bug).replay(failure.trace)).rejects.toThrow(correctFare.name);
+    await expect(ferry("replay-bug", { query: childFareBug }).replay(failure.trace)).rejects.toThrow(correctFare.name);
     await ferry("replay-fixed").replay(failure.trace);
 }, 30000);
-
-function groups() {
-    return fc.record({
-        adults: fc.integer({ min: 1, max: 4 }),
-        children: fc.integer({ min: 0, max: 4 })
-    }).map(({ adults, children }) => [
-        ...Array.from({ length: adults - 1 }, () => click(button("Add adult"))),
-        ...Array.from({ length: children }, () => click(button("Add child"))),
-        expectVisible(text("$" + (12 * adults + 6 * children)))
-    ]);
-}
 
 function ferry(report: string, { query = "", properties = [] }: { query?: string; properties?: readonly Property[] } = {}) {
     return browser({
