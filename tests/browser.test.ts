@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import {
-    after, always, browser, button, click, disabled, eventually, expectVisible, Failure, field, fill,
-    hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, requestsExcept, role,
-    link, press, property, select, text, until, visible, when, within
+    after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, Failure, field, fill,
+    hasValue, hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, readOnly, requestsExcept, role,
+    link, press, property, select, type State, type Step, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
@@ -19,6 +19,11 @@ let driver = webview();
 let save = button("Save");
 let progress = role("progressbar");
 let edit = [fill(field("First name"), "Ada"), click(save)];
+let email = field("Email");
+let lockEmail = [
+    fill(email, "ada@example.test"), expectState(hasValue(email, "ada@example.test")), expectState(editable(email)),
+    click(button("Lock")), expectState(readOnly(email))
+];
 let diagnostics = [noConsoleErrors, noPageErrors, noFailedRequests] as const;
 let saving = property("Save is disabled during progress", when(visible(progress), disabled(save)));
 let properties = [
@@ -116,6 +121,77 @@ describe("run", () => {
             expect(failure.trace.failure).toContain(message);
         });
     }
+
+    test("accepts a read-only field holding the value expected at run time", async () => {
+        let lockedValue = property("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "ada@example.test")));
+        let sut = browser({ driver, url: url + "fields", properties: [lockedValue] });
+
+        let result = await sut.run(lockEmail);
+
+        expect(result.runs[0]!.hits[lockedValue.name]).toBeGreaterThan(0);
+    });
+
+    test("reports a read-only field holding another value", async () => {
+        let lockedValue = property("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "grace@example.test")));
+        let sut = browser({ driver, url: url + "fields", properties: [lockedValue] });
+
+        let failure = await capture(sut.run(lockEmail));
+
+        expect(failure.trace.violation?.property).toBe(lockedValue.name);
+        expect(failure.trace.frames.at(-1)!.label).toBe("Click Lock");
+    });
+
+    test("starts a requirement once when its trigger becomes true", async () => {
+        let renders = property("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(1000)));
+        let sut = browser({ driver, url: url + "route", properties: [renders] });
+
+        let result = await sut.run([click(button("Go")), expectVisible(text("Arrived"))]);
+
+        expect(result.runs[0]!.hits[renders.name]).toBe(1);
+    });
+
+    test("checks a triggered next requirement at the observation after its trigger", async () => {
+        let navigated: State | undefined;
+        let arrives = property("Arrival is checked after navigating", when(
+            state => state.url.includes("/next") && !!(navigated ??= state),
+            next(state => state != navigated)
+        ));
+        let sut = browser({ driver, url: url + "route", properties: [arrives] });
+
+        let result = await sut.run([click(button("Go")), expectVisible(text("Arrived"))]);
+
+        expect(result.runs[0]!.hits[arrives.name]).toBe(1);
+    });
+
+    test("fails if a triggered requirement is not met in time", async () => {
+        let renders = property("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(300)));
+        let sut = browser({ driver, url: url + "route?stuck", properties: [renders] });
+
+        await expect(sut.run([click(button("Go"))])).rejects.toThrow("Navigation renders — eventually timed out");
+    });
+
+    test("types the resolved value and records the scripted one", async () => {
+        let scripted = fill(field("First name"), "current name");
+        let sut = browser({ driver, url, resolve: action => action.kind == "fill" ? { ...action, value: "Grace" } : action });
+
+        let result = await sut.run([scripted, click(save), expectVisible(text("Saved Grace"))]);
+
+        expect(result.runs[0]!.steps[0]).toEqual(scripted);
+    });
+
+    test("passes the scenario to reset and the steps so far to predicates", async () => {
+        let planned: readonly Step[] = [];
+        let stepCounts = new Set<number>();
+        let sut = browser({
+            driver, url, reset(steps) { planned = steps; },
+            properties: [property("Counts steps", always((_, steps) => !!stepCounts.add(steps.length)))]
+        });
+
+        await sut.run(edit);
+
+        expect(planned).toEqual(edit);
+        expect([...stepCounts]).toEqual([0, 1, 2]);
+    });
 
     test("allows expected HTTP responses", async () => {
         let sut = browser({ driver, url, properties: [requestsExcept(event => event.status == 503)] });
@@ -243,6 +319,16 @@ describe("explore", () => {
         expect(result.runs[0]!.steps[1]).toEqual(fill(field("Name"), "Ada"));
     });
 
+    test("discovers an input named only by its accessible name", async () => {
+        let sut = browser({ driver, url: url + "fields" });
+
+        let result = await sut.explore({
+            steps: 1, inputs: [[email, fc.constant("ada@example.test")]], exclude: [button("Lock")]
+        });
+
+        expect(result.runs[0]!.steps).toEqual([fill(email, "ada@example.test")]);
+    });
+
     test("minimizes the concrete trace and replays from disk", async () => {
         let report = ".output/failure.html";
         let sut = browser({ driver, url: url + "explore", properties: [noConsoleErrors], report });
@@ -283,6 +369,16 @@ async function serve(request: Request) {
         return new Response(`
             <button onclick="localStorage.item=location.search.slice(1);document.cookie='token='+localStorage.item">Store</button>
             <button onclick="document.querySelector('p').textContent=(localStorage.item || 'empty') + ' / ' + (document.cookie || 'empty')">Check</button>
+            <p></p>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/fields")
+        return new Response(`
+            <div role="textbox"><input role="" aria-label="Email"></div>
+            <button onclick="document.querySelector('input').readOnly=true">Lock</button>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/route")
+        return new Response(`
+            <button onclick="history.pushState({}, '', '/route/next');${search ? "" : "setTimeout(() => document.querySelector('p').textContent='Arrived', 100)"}">Go</button>
             <p></p>`, { headers: { "content-type": "text/html" } });
 
     let page = path == "/explore" ? `

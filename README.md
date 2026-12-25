@@ -82,14 +82,26 @@ test("Explore editing", async () => {
 }, 60000);
 ```
 
+`reset(steps)` receives the scenario about to run, so a fixture can prepare data the steps mention. An exploratory walk passes only its setup steps, because the rest are chosen as it goes. Do not rely on `reset` to prepare values that exploration generates. Set `resolve(action)` to swap in a value that only exists at run time, such as a one-time code. The browser receives the resolved action. Traces, reports and `after` rules keep the scripted one, so a replay resolves a fresh value.
+
+```ts
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000/sign-in",
+    reset: steps => server.restore(steps),
+    resolve: action => action.kind == "fill" && action.value == "current code" ? { ...action, value: server.currentCode() } : action
+});
+```
+
 Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases, shrinking and, with a report, one replay of the failing steps. A test that times out during the replay loses its failure message. Every attempt opens a WebView, clears cookies and origin storage and calls the optional `reset()` hook before navigation. Overlapping WebView sessions use separate Chrome processes to isolate cookies and storage. Limit test concurrency to fit the available memory and CPU. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
 
 ## What gets checked
 
 - Use `button`, `link`, `dialog`, `field` (label), `text`, `testId`, `role("tab", { name: "Profile", selected: true })` and `within(scope, target)`. DOM Testing Library resolves selectors afresh. Actions require a unique visible target.
 - Use `click`, `fill`, `press(target, "Enter")`, `select(target, value)` and `expectState(condition)`. Select changes the DOM value and dispatches input and change events.
-- Conditions include `visible`, `hidden`, `enabled` and `disabled`. Properties also accept synchronous predicates such as `always(state => state.url.startsWith(origin))`. State exposes URL, body text and observation time in milliseconds.
-- `always(p)` and `never(p)` check every sampled state. `when(p, q)` requires q in each sample where p holds. `after(action, requirement)` starts an independent check for every matching action. Matching uses the resolved element and, for input actions, the exact value.
+- Conditions include `visible`, `hidden`, `enabled` and `disabled`. For inputs and textareas, `readOnly(target)` and `editable(target)` check whether `fill` would be accepted. `hasValue(target, value)` compares the current value of an input, textarea or select and needs a single visible match. In a property, the value can be a function called at each check, such as `hasValue(field("Email"), () => server.submittedEmail())`. Steps need a string so they can be replayed. Field values are only read for targets named in `hasValue`.
+- Properties also accept synchronous predicates such as `always(state => state.url.startsWith(origin))`. State exposes URL, body text and observation time in milliseconds. A predicate's second argument lists the steps started so far, for checks that depend on generated input.
+- `always(p)` and `never(p)` check every sampled state. `when(p, q)` requires q in each sample where p holds. `when(p, requirement)` starts `next`, `eventually` or `until` each time p becomes true, such as `when(state => state.url.endsWith("/profile"), eventually(visible(text("Personal details"))).within(500))`. `after(action, requirement)` starts an independent check for every matching action. Matching uses the resolved element and, for input actions, the exact value.
 - An `always` callback can return `{ failure: "Expected $18. The ticket shows $24." }` instead of `false` to explain the mismatch. The report highlights the failed step and check. The trace stores the check name and explanation in `violation.property` and `violation.detail`.
 - `next(p)` checks the next observation (3 second deadline). `eventually(p).within(ms)` requires a matching observation by the deadline. `until(p, end).within(ms)` requires p at every observation before end and requires end by the deadline. Outstanding checks continue after the last action.
 - Observation starts on the first read after navigation. DOM mutations and animation frames capture changes to text, URL and watched conditions. Each action also produces a post-action sample. States that appear and disappear between samples can be missed. A step normally advances after 40 ms without observed changes or pending fetch/XHR. Set `timeoutMs` to change the 4 second settling limit.
@@ -97,7 +109,7 @@ Use the runner's own `test` function. Adjust its timeout to cover browser startu
 
 ## Explore and replay
 
-`await ui.explore()` tries up to 20 actions. It prefers untried controls for each URL and set of available controls. It skips ambiguous targets, disabled controls, file inputs, downloads and external links. Setup actions run before discovery and survive shrinking. Custom input generators apply to editable fields. Use a seed to repeat random choices. Page timing can still change the available actions.
+`await ui.explore()` tries up to 20 actions. It prefers untried controls for each URL and set of available controls. It skips ambiguous targets, disabled controls, file inputs, downloads and external links. It locates each control by its label, then its role and name, then its accessible name. Setup actions run before discovery and survive shrinking. Custom input generators apply to editable fields. Use a seed to repeat random choices. Page timing can still change the available actions.
 
 ## Reports
 

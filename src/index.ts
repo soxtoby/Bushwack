@@ -14,7 +14,8 @@ export { Failure, htmlReport, regression, type Report, type Result, type Trace }
 export interface Config {
     driver: Driver;
     url: string;
-    reset?: () => void | Promise<void>;
+    reset?: (steps: readonly Step[]) => void | Promise<void>;
+    resolve?: (action: Action) => Action | Promise<Action>;
     properties?: readonly Property[];
     report?: string | Report;
     capture?: "failure" | "always" | "never";
@@ -121,9 +122,10 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
     return result;
 
     async function attempt(steps: Scenario, shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
-        let monitor = new Monitor(config.properties ?? [], steps, locators);
-        let trace: Trace = { steps: [], frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
-        await config.reset?.();
+        let performed: Step[] = [];
+        let monitor = new Monitor(config.properties ?? [], steps, locators, performed);
+        let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
+        await config.reset?.(steps);
         let session = await config.driver.connect();
         result.runs.push(trace);
         try {
@@ -186,7 +188,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         if (!action)
             await session.open(config.url, monitor.watch);
         else if (action.kind != "expect")
-            monitor.action(action, await session.perform(action));
+            monitor.action(action, await session.perform(await config.resolve?.(action) ?? action));
 
         await settle(action);
         if (screenshots)
@@ -217,9 +219,9 @@ function describe(step?: Step) {
     if (!step)
         return "Open page";
 
-    let target = step.kind == "expect" ? step.condition.target : step.target;
+    let { target, value } = step.kind == "expect" ? step.condition : { ...step, value: "value" in step ? step.value : undefined };
     let verb = step.kind == "expect" ? "Expect " + step.condition.kind : step.kind[0]!.toUpperCase() + step.kind.slice(1);
-    return verb + " " + (target.options?.name ?? target.value) + ("value" in step ? " · " + step.value : "");
+    return verb + " " + (target.options?.name ?? target.value) + (value == null ? "" : " · " + value);
 }
 
 async function minimize(failure: Failure, prefix: number, attempt: Attempt) {

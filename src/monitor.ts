@@ -12,6 +12,7 @@ interface Obligation {
     rule: Requirement;
     startMs: number;
     deadlineMs: number;
+    skipped?: Observation;
 }
 
 export class Monitor {
@@ -19,16 +20,25 @@ export class Monitor {
     hits: Record<string, number> = Object.create(null);
     latest?: Observation;
     private pending: Obligation[] = [];
+    private holding = new Set<string>();
 
-    constructor(private readonly properties: readonly Property[], steps: readonly Step[], locators: Locator[]) {
+    constructor(private readonly properties: readonly Property[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         this.watch.locators = [...locators];
         for (let { name: propertyName, formula } of properties) {
             this.hits[propertyName] = 0;
             if (formula.kind == "after") {
                 this.watch.locators.push(formula.action.target);
-                this.register(formula.then);
+                this.registerRequirement(formula.then);
+            } else if (formula.kind == "when") {
+                this.register(formula.condition);
+                if (isRequirement(formula.then))
+                    this.registerRequirement(formula.then);
+                else
+                    this.register(formula.then);
+            } else if (isRequirement(formula)) {
+                this.registerRequirement(formula);
             } else if (formula.kind != "diagnostic") {
-                this.register(formula);
+                this.register(formula.condition);
             }
         }
 
@@ -77,15 +87,13 @@ export class Monitor {
                         let detail = formula.kind == "always" ? "The required condition was false." : "A forbidden condition was true.";
                         throw new Violation(propertyName, detail, formula.kind);
                     }
-                } else if (formula.kind == "when" && this.test(formula.condition)) {
-                    this.hit(propertyName);
-                    if (!this.test(formula.then))
-                        throw new Violation(propertyName, "The trigger matched, but the required condition was false.", "when");
-                } else if (initial && (formula.kind == "next" || formula.kind == "eventually" || formula.kind == "until")) {
-                    this.start(propertyName, formula, state.timeMs);
+                } else if (formula.kind == "when") {
+                    this.checkWhen(propertyName, formula.condition, formula.then, state);
+                } else if (initial && isRequirement(formula)) {
+                    this.start(propertyName, formula, state.timeMs, state);
                 }
             }
-            this.pending = this.pending.filter(item => this.outstanding(item, state, initial));
+            this.pending = this.pending.filter(item => this.outstanding(item, state));
         }
     }
 
@@ -98,29 +106,60 @@ export class Monitor {
         if (!this.latest)
             return false;
 
-        return typeof condition == "function" ? condition(this.latest)
-            : !!this.latest.values[this.watch.conditions.indexOf(condition)];
+        if (typeof condition == "function")
+            return condition(this.latest, this.performed);
+
+        let sampled = this.latest.values[this.watch.conditions.indexOf(condition)];
+        if (condition.kind == "value")
+            return sampled == (typeof condition.value == "function" ? condition.value() : condition.value);
+
+        return !!sampled;
     }
 
-    private register(rule: { condition: Predicate<unknown>; end?: Predicate; then?: Predicate }) {
-        for (let value of [rule.condition, rule.end, rule.then]) {
-            if (value && typeof value != "function")
-                this.watch.conditions.push(value);
+    private checkWhen(property: string, condition: Predicate, then: Predicate | Requirement, state: Observation) {
+        let holds = !!this.test(condition);
+        if (!isRequirement(then)) {
+            if (holds) {
+                this.hit(property);
+                if (!this.test(then))
+                    throw new Violation(property, "The trigger matched, but the required condition was false.", "when");
+            }
+        } else {
+            let becameTrue = holds && !this.holding.has(property);
+            if (becameTrue)
+                this.start(property, then, state.timeMs, state);
+
+            if (holds)
+                this.holding.add(property);
+            else
+                this.holding.delete(property);
         }
+    }
+
+    private registerRequirement(rule: Requirement) {
+        this.register(rule.condition);
+        if (rule.kind == "until")
+            this.register(rule.end);
+    }
+
+    private register(predicate: Predicate<unknown>) {
+        if (typeof predicate != "function")
+            this.watch.conditions.push(predicate);
     }
 
     private hit(property: string) {
         this.hits[property] = (this.hits[property] ?? 0) + 1;
     }
 
-    private start(property: string, rule: Requirement, startMs: number) {
+    private start(property: string, rule: Requirement, startMs: number, trigger?: Observation) {
         this.hit(property);
         let timeoutMs = rule.kind == "next" ? 3000 : rule.timeoutMs;
-        this.pending.push({ property, rule, startMs, deadlineMs: startMs + timeoutMs });
+        let skipped = rule.kind == "next" ? trigger : undefined;
+        this.pending.push({ property, rule, startMs, deadlineMs: startMs + timeoutMs, skipped });
     }
 
-    private outstanding(item: Obligation, state: Observation, initial: boolean) {
-        if (state.timeMs < item.startMs || initial && item.rule.kind == "next")
+    private outstanding(item: Obligation, state: Observation) {
+        if (state.timeMs < item.startMs || state == item.skipped)
             return true;
 
         this.checkDeadline(item, state.timeMs);
@@ -139,4 +178,8 @@ export class Monitor {
         if (timeMs > item.deadlineMs)
             throw new Violation(item.property, item.rule.kind + " timed out after " + (item.deadlineMs - item.startMs) + " ms");
     }
+}
+
+function isRequirement(value: Predicate | Requirement | Property["formula"]): value is Requirement {
+    return typeof value == "object" && ["next", "eventually", "until"].includes(value.kind);
 }

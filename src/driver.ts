@@ -1,7 +1,7 @@
 import type { Action, Condition, Diagnostic, Locator, State } from "./api.js";
 
 export interface Observation extends State {
-    values: boolean[];
+    values: (boolean | string | null)[];
 }
 
 export interface Control {
@@ -12,7 +12,7 @@ export interface Control {
 }
 
 export interface Watch {
-    conditions: Condition[];
+    conditions: Condition<unknown>[];
     locators: Locator[];
 }
 

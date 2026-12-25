@@ -1,6 +1,6 @@
 import { within } from "@testing-library/dom";
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
-import type { Action, Locator } from "./api.js";
+import type { Action, Condition, Locator } from "./api.js";
 import type { Control, Observation, Watch } from "./driver.js";
 
 declare global {
@@ -39,17 +39,25 @@ function frame() {
 }
 
 function sample(force = false) {
-    let values = watch.conditions.map(({ target, kind }) => {
-        let elements = query(target).filter(isVisible);
-        return kind == "hidden" ? !elements.length : elements.some(element =>
-            kind == "visible" || isDisabled(element) == (kind == "disabled"));
-    });
+    let values = watch.conditions.map(({ target, kind }) => evaluate(kind, query(target).filter(isVisible)));
     let state = { url: location.href, text: document.body?.innerText ?? "", values };
     let key = JSON.stringify(state);
     if (force || key != previous) {
         previous = key;
         let observation: Observation = { ...state, timeMs: now() };
         window.bushwackObserve(JSON.stringify(observation));
+    }
+}
+
+function evaluate(kind: Condition["kind"], elements: HTMLElement[]) {
+    switch (kind) {
+        case "hidden": return !elements.length;
+        case "visible": return elements.length > 0;
+        case "disabled": return elements.some(isDisabled);
+        case "enabled": return elements.some(element => !isDisabled(element));
+        case "readOnly": return elements.some(element => !!textField(element)?.readOnly);
+        case "editable": return elements.some(element => textField(element)?.readOnly == false && !isDisabled(element));
+        case "value": return elements.length == 1 ? fieldValue(elements[0]!) : null;
     }
 }
 
@@ -84,10 +92,11 @@ function prepare(action: Action) {
             throw new Error("Cannot focus " + JSON.stringify(action.target));
 
         if (action.kind == "fill") {
-            if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly)
+            let input = textField(element);
+            if (!input || input.readOnly)
                 throw new Error("Expected an editable field");
 
-            element.select();
+            input.select();
         }
     }
     return trigger;
@@ -102,22 +111,18 @@ function controls(): Control[] {
         if (element instanceof HTMLAnchorElement && (element.origin != location.origin || element.target && element.target != "_self" || element.hasAttribute("download")))
             return [];
 
-        let input = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element : undefined;
+        let input = textField(element);
         if (input?.readOnly || input?.type == "file")
             return [];
-
-        let role = getRole(element);
-        let accessibleName = computeAccessibleName(element);
-        let label = input?.labels?.[0]?.innerText.trim();
-        let target: Locator = label || input && accessibleName && !role ? { by: "label", value: label || accessibleName }
-            : role ? { by: "role", value: role, options: { name: accessibleName } }
-            : { by: "text", value: element.innerText.trim() };
 
         if (!input && !element.matches("button,a,select,summary,[tabindex='0'],[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=radio]"))
             return [];
 
-        let found = query(target).filter(isVisible);
-        if (found.length != 1 || found[0] != element)
+        let target = candidateLocators(element, input).find(candidate => {
+            let found = query(candidate).filter(isVisible);
+            return found.length == 1 && found[0] == element;
+        });
+        if (!target)
             return [];
 
         let options = element instanceof HTMLSelectElement
@@ -125,6 +130,20 @@ function controls(): Control[] {
             : undefined;
         return [{ target, type: input?.type ?? "click", matches: matches(element), options }];
     });
+}
+
+function candidateLocators(element: HTMLElement, input?: HTMLInputElement | HTMLTextAreaElement): Locator[] {
+    let role = getRole(element);
+    let accessibleName = computeAccessibleName(element);
+    let label = input?.labels?.[0]?.innerText.trim();
+
+    return [
+        ...(label ? [{ by: "label", value: label } as const] : []),
+        ...(role ? [{ by: "role", value: role, options: { name: accessibleName } } as const] : []),
+        // Testing Library ignores the implicit role of an element with an empty role attribute, so its accessible name is the fallback.
+        ...(input && accessibleName ? [{ by: "label", value: accessibleName } as const] : []),
+        ...(role ? [] : [{ by: "text", value: element.innerText.trim() } as const])
+    ];
 }
 
 function matches(element: HTMLElement) {
@@ -142,6 +161,14 @@ function query(locator: Locator): HTMLElement[] {
             case "testId": return screen.queryAllByTestId(locator.value);
         }
     });
+}
+
+function textField(element: HTMLElement) {
+    return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element : undefined;
+}
+
+function fieldValue(element: HTMLElement) {
+    return textField(element)?.value ?? (element instanceof HTMLSelectElement ? element.value : null);
 }
 
 function isDisabled(element: HTMLElement) {

@@ -34,15 +34,19 @@ export let fill = (target: Locator, value: string): Action => ({ kind: "fill", t
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
 
-export interface Condition {
-    kind: "visible" | "hidden" | "disabled" | "enabled";
+export interface Condition<Value = string> {
+    kind: "visible" | "hidden" | "disabled" | "enabled" | "readOnly" | "editable" | "value";
     target: Locator;
+    value?: Value;
 }
 
 export let visible = (target: Locator): Condition => ({ kind: "visible", target });
 export let hidden = (target: Locator): Condition => ({ kind: "hidden", target });
 export let disabled = (target: Locator): Condition => ({ kind: "disabled", target });
 export let enabled = (target: Locator): Condition => ({ kind: "enabled", target });
+export let readOnly = (target: Locator): Condition => ({ kind: "readOnly", target });
+export let editable = (target: Locator): Condition => ({ kind: "editable", target });
+export let hasValue = <Value extends string | (() => string)>(target: Locator, value: Value): Condition<Value> => ({ kind: "value", target, value });
 export let expectState = (condition: Condition): Step => ({ kind: "expect", condition });
 export let expectVisible = (target: Locator) => expectState(visible(target));
 
@@ -52,7 +56,7 @@ export interface State {
     timeMs: number;
 }
 
-export type Predicate<T = boolean> = Condition | ((state: State) => T);
+export type Predicate<T = boolean> = Condition<string | (() => string)> | ((state: State, steps: readonly Step[]) => T);
 export type Requirement =
     | { kind: "next"; condition: Predicate }
     | { kind: "eventually"; condition: Predicate; timeoutMs: number }
@@ -69,7 +73,7 @@ export type Formula = Requirement
     | { kind: "always"; condition: Predicate<boolean | { failure: string }> }
     | { kind: "never"; condition: Predicate }
     | { kind: "after"; action: Action; then: Requirement }
-    | { kind: "when"; condition: Predicate; then: Predicate }
+    | { kind: "when"; condition: Predicate; then: Predicate | Requirement }
     | { kind: "diagnostic"; accepts: (event: Diagnostic) => boolean };
 
 export interface Property {
@@ -91,7 +95,7 @@ export let until = (condition: Predicate, end: Predicate) => ({
     within: (timeoutMs: number): Requirement => ({ kind: "until", condition, end, timeoutMs: duration(timeoutMs) })
 });
 export let after = (action: Action, then: Requirement): Formula => ({ kind: "after", action, then });
-export let when = (condition: Predicate, then: Predicate): Formula => ({ kind: "when", condition, then });
+export let when = (condition: Predicate, then: Predicate | Requirement): Formula => ({ kind: "when", condition, then });
 
 export let noConsoleErrors = property("No console errors", { kind: "diagnostic", accepts: event => event.kind != "console" });
 export let noPageErrors = property("No uncaught page errors", { kind: "diagnostic", accepts: event => event.kind != "exception" });
