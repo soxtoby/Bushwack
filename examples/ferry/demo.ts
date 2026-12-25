@@ -1,12 +1,11 @@
 import { pathToFileURL } from "node:url";
 import { Failure } from "bushwack";
-import { checkChildFares, correctFare, report } from "./fares.js";
-import { serveFerry } from "./server.js";
+import { correctFare } from "./fares.js";
+import { checkChildFares, exploreDepartures, familyBooking, passengerGroups, replayBug, replayFix, report, server } from "./scenarios.js";
 
-let server = serveFerry();
 try {
     console.log("Testing passenger fares with the child fare bug enabled…");
-    await checkChildFares(server.url);
+    await checkChildFares();
     console.log("All generated fares passed.");
 } catch (error) {
     if (!(error instanceof Failure) || error.trace.violation?.property != correctFare.name)
@@ -16,10 +15,23 @@ try {
     console.error(error.trace.violation.detail);
     console.error("Seed " + error.result.seed + " · " + error.result.runs.length + " attempts");
     console.error("Shrunk to " + error.trace.frames.slice(1).map(frame => '"' + frame.label + '"').join(" → "));
-    console.error("\nOpen the screenshot report in your browser");
-    console.error(pathToFileURL(report).href);
-    console.error('Compare "Open page" and "Click Add child" to see the fare change.');
     process.exitCode = 1;
+
+    console.log("\nReplaying the failure before and after the fix…");
+    await replayBug(error.trace).catch((cause: unknown) => {
+        if (!(cause instanceof Failure) || cause.trace.violation?.property != correctFare.name)
+            throw cause;
+    });
+    await replayFix(error.trace);
+    console.log("Recording a family booking and generated passenger groups…");
+    await familyBooking();
+    await passengerGroups();
+    console.log("Exploring departures…");
+    await exploreDepartures();
 } finally {
     server.stop(true);
+    await report.save();
+    console.log("\nOpen the ferry report in your browser");
+    console.log(pathToFileURL(report.path).href);
+    console.log('Compare "Child fare overcharge" with "Replay after fix".');
 }

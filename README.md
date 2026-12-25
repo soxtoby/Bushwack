@@ -6,6 +6,8 @@ Test properties of a real browser UI across scripted examples, generated inputs 
 
 Use Bun 1.5 and Chrome or Chromium. Run `bun install` once. The Bun, Vitest and ferry suites run directly from TypeScript. The driver bundles the browser instrumentation in memory once per process.
 
+On Windows, Bushwack disables `AutofillAiWalletPrivatePasses` and `AutofillAmbientAutofill` in test Chrome to avoid [a Chromium startup check that can lock Windows accounts](https://issues.chromium.org/issues/541310282). Bun takes launch flags from the first Chrome WebView in each process. Start Bushwack in a fresh process if another tool already created a WebView.
+
 | Command | Purpose |
 | --- | --- |
 | `bun check` | Typecheck the library, tests and examples |
@@ -21,17 +23,11 @@ To use a local build in another project, run `bun pm pack` here and install the 
 
 Run `bun test:example`. **The failure is intentional.** The [demo](examples/ferry/demo.ts) starts its own server and [generates passenger groups](examples/ferry/fares.ts) until a ticket costs more than the advertised fares.
 
-Open the terminal's **screenshot report** link (`.output/ferry/overcharge.html`). Compare **Open page** with **Click Add child**. The total jumps from $12 to $24. A child costs $6, so the ticket should cost $18. Select **Run 1** to see the original booking before Bushwack shrank the failure to one click.
+Open the terminal's **ferry report** link (`.output/ferry.html`). The report opens on **Reduced failure**. Compare **Open page** with **Click Add child** using the left and right arrow keys. The total jumps from $12 to $24. A child costs $6, so the ticket should cost $18.
 
-Run `bun test:example:verify` for the [full passing suite](examples/ferry/booking.test.ts). It checks that the same click fails on the buggy app and passes on the fixed one. Reports are saved in `.output/ferry/`.
+Choose **Original failure** to see the larger booking. **Trial** buttons show the other attempts Bushwack made while reducing the failure. Select **Replay after fix** in the sidebar to check the corrected fare. The same file contains the family booking, five generated passenger groups, two exploratory walks and both replays.
 
-| Report | What to look for |
-| --- | --- |
-| `booking.html` | A family booking, progress checks during submission, confirmation and reset |
-| `groups.html` | Five generated passenger groups and their expected fares |
-| `explore.html` | Two walks that start with a chosen departure and change the ticket without submitting |
-| `overcharge.html` | Shrinking a fare error to a single click on **Add child** |
-| `replay-bug.html` and `replay-fixed.html` | The same click fails on the buggy version and passes on the normal one |
+Run `bun test:example:verify` for the [passing test suite](examples/ferry/booking.test.ts). It writes the same report. The two failed scenarios are intentional. The tests verify that Bushwack catches the bug and reproduces it on replay.
 
 To try it by hand, run `bun run example` and open [Portside](http://127.0.0.1:3000) or [enable the bug](http://127.0.0.1:3000/?bug=child-fare). The local server stores nothing.
 
@@ -103,7 +99,30 @@ Use the runner's own `test` function. Adjust its timeout to cover browser startu
 
 `await ui.explore()` tries up to 20 actions. It prefers untried controls for each URL and set of available controls. It skips ambiguous targets, disabled controls, file inputs, downloads and external links. Setup actions run before discovery and survive shrinking. Custom input generators apply to editable fields. Use a seed to repeat random choices. Page timing can still change the available actions.
 
-Set `report: ".output/profile.html"` on the browser config to save screenshots, steps, diagnostics and every attempt, including shrink attempts. Use a distinct path per test. Each call replaces its report. On failure, the last failing steps are saved alongside it as `profile.html.json`. Reports and traces include raw inputs. Keep them private.
+## Reports
+
+Share an `htmlReport` across tests and save it once in the test runner's teardown hook. Each call records a named scenario, including all attempts, screenshots, checks and diagnostics. The first failed scenario opens automatically. Use **Replay steps** to copy the selected attempt or download its steps as JSON.
+
+```ts
+import { afterAll } from "bun:test";
+import { browser, htmlReport } from "bushwack";
+import { webview } from "bushwack/bun";
+
+let report = htmlReport(".output/account.html", "Account");
+afterAll(() => report.save());
+
+function account(name: string) {
+    return browser({
+        driver: webview(),
+        url: "http://127.0.0.1:3000/profile",
+        report: report.scenario(name)
+    });
+}
+```
+
+Use one collector per process and a distinct path for each collector. See the [ferry scenarios](examples/ferry/scenarios.ts) for a complete example. Reports and traces include raw inputs. Keep them private.
+
+For a single run, set `report: ".output/profile.html"` on the browser config. Each call replaces the report. On failure, the last failing steps are also saved as `profile.html.json`.
 
 ```ts
 import { readFile } from "node:fs/promises";

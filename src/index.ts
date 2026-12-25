@@ -4,19 +4,19 @@ import type { Action, Locator, Property, Step } from "./api.js";
 import type { Control, Driver, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
-import { Failure, save, type Frame, type Result, type Trace } from "./report.js";
+import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
 
 export * from "./api.js";
 export type * from "./driver.js";
 export type { Exploration, Options };
-export { Failure, regression, type Result, type Trace } from "./report.js";
+export { Failure, htmlReport, regression, type Report, type Result, type Trace } from "./report.js";
 
 export interface Config {
     driver: Driver;
     url: string;
     reset?: () => void | Promise<void>;
     properties?: readonly Property[];
-    report?: string;
+    report?: string | Report;
     timeoutMs?: number;
 }
 

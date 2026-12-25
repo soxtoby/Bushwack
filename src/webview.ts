@@ -3,6 +3,16 @@ import { join } from "node:path";
 import type { Action, Diagnostic } from "./api.js";
 import type { Control, Observation, Session } from "./driver.js";
 
+// Bun uses the first WebView's launch options for the whole process.
+export const chromeBackend: WebView.Backend = {
+    type: "chrome",
+    url: false,
+    // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
+    argv: process.platform == "win32"
+        ? ["--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill"]
+        : []
+};
+
 let script = await loadInstrumentation();
 
 export function connect(): Session {
@@ -11,7 +21,7 @@ export function connect(): Session {
     let pending = new Map<string, string>();
     let view = new WebView({
         width: 1280, height: 900,
-        backend: { type: "chrome", url: false },
+        backend: chromeBackend,
         console(type, ...values) {
             if (type == "error")
                 diagnostics.push({ kind: "console", message: values.map(value => typeof value == "string" ? value : JSON.stringify(value)).join(" ") });

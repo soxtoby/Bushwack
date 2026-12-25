@@ -1,12 +1,14 @@
 import { afterAll, describe, expect, test, vi } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import {
     after, always, browser, button, click, disabled, eventually, expectVisible, Failure, field, fill,
-    hidden, never, next, noConsoleErrors, noFailedRequests, noPageErrors, requestsExcept, role,
+    hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, requestsExcept, role,
     link, press, property, select, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
+import { chromeBackend } from "../src/webview.js";
 
 // Each overlapping session launches a separate Chrome process.
 vi.setConfig({ maxConcurrency: 2 });
@@ -161,6 +163,34 @@ describe("run", () => {
         expect(failure.result.runs.length).toBeGreaterThan(1);
     }, 30000);
 });
+
+test("a shared report opens the failure and switches screenshots, checks and replay steps together", async () => {
+    let report = htmlReport(".output/browser.html", "Browser checks");
+    let profile = browser({ driver, url, report: report.scenario("Edit </script>") });
+    let broken = browser({ driver, url, properties: [noConsoleErrors], report: report.scenario("Logging") });
+    await profile.run([...edit, ...Array.from({ length: 7 }, () => expectVisible(save))]);
+    await capture(broken.run([click(button("Log"))]));
+    await report.save();
+
+    using view = new Bun.WebView({ width: 1000, height: 780, backend: chromeBackend });
+    await view.navigate(pathToFileURL(report.path).href);
+    expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Logging");
+    expect(await view.evaluate('document.querySelector("#checks .failed").textContent')).toBe("✕No console errors");
+    expect(await view.evaluate('document.querySelector("#events").textContent')).toContain("Bad log");
+    await view.click("#scenarios button:first-child");
+    await view.scrollTo("#steps button:nth-child(10)");
+    await view.click("#steps button:nth-child(10)");
+    expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Edit </script>");
+    expect(await view.evaluate('document.querySelector("#failure").hidden')).toBe(true);
+    expect(await view.evaluate('document.querySelector("#screen").alt')).toContain("Step 10");
+    expect(await view.evaluate('document.querySelector("#events").textContent')).toBe("");
+    expect(await view.evaluate('document.querySelector("#code").textContent')).toContain("Ada");
+    expect(await view.evaluate(`(() => {
+        let number = document.createRange();
+        number.selectNodeContents(document.querySelector("#steps [aria-current=true] .mark"));
+        return number.getClientRects().length;
+    })()`)).toBe(1);
+}, 15000);
 
 describe("explore", () => {
     test("discovers inputs and honors custom values and exclusions after setup", async () => {
