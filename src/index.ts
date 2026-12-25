@@ -17,6 +17,7 @@ export interface Config {
     reset?: () => void | Promise<void>;
     properties?: readonly Property[];
     report?: string | Report;
+    capture?: "failure" | "always" | "never";
     timeoutMs?: number;
 }
 
@@ -99,21 +100,40 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     let seed = options.seed ?? Math.floor(Math.random() * 0x7fffffff);
     let result: Result = { runs: [], seed };
+    let capture = config.report ? config.capture ?? "failure" : "never";
+    let replayedRunIndex: number | undefined;
 
-    let failure = await run(async (steps, shrinking = false, locators = [], choices = []) => {
+    let failure = await run(attempt, seed) ?? undefined;
+    if (failure && capture == "failure") {
+        replayedRunIndex = result.runs.indexOf(failure.trace);
+        // A browser that fails to start for the replay must not hide the failure already found.
+        let replayed = await attempt(failure.trace.steps).catch(() => undefined);
+        if (replayed && sameFailure(failure, replayed))
+            failure = replayed;
+    }
+
+    if (config.report)
+        await save(config.report, result, failure);
+
+    if (failure)
+        throw failure;
+
+    return result;
+
+    async function attempt(steps: Scenario, shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
         let monitor = new Monitor(config.properties ?? [], steps, locators);
-        let trace: Trace = { steps: [], frames: [], hits: monitor.hits, untriggered: [], shrinking };
-        result.runs.push(trace);
+        let trace: Trace = { steps: [], frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
         await config.reset?.();
         let session = await config.driver.connect();
+        result.runs.push(trace);
         try {
-            await execute(config, session, monitor, trace, steps, choices);
+            await execute(config, session, monitor, trace, steps, choices, capture == "always" || replayedRunIndex != null);
         } catch (error) {
             trace.failure = error instanceof Error ? error.message : String(error);
             if (error instanceof Violation)
                 trace.violation = { property: error.property, detail: error.detail };
             let frame = trace.frames.at(-1);
-            if (frame && config.report)
+            if (frame && capture != "never")
                 frame.image = await session.screenshot().catch(() => undefined);
 
             return new Failure(result, trace, error);
@@ -121,18 +141,10 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
             trace.untriggered = monitor.untriggered;
             await session.close();
         }
-    }, seed);
-
-    if (config.report)
-        await save(config.report, result, failure ?? undefined);
-
-    if (failure)
-        throw failure;
-
-    return result;
+    }
 }
 
-async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: Scenario, choices: Choose[]) {
+async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: Scenario, choices: Choose[], screenshots: boolean) {
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
 
@@ -177,7 +189,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             monitor.action(action, await session.perform(action));
 
         await settle(action);
-        if (config.report)
+        if (screenshots)
             frame.image = await session.screenshot();
     }
 

@@ -48,7 +48,7 @@ describe("browser", () => {
 describe("run", () => {
     test("captures a transient spinner, populated field and untriggered rules", async () => {
         let report = ".output/profile.html";
-        let sut = browser({ driver, url, properties, report });
+        let sut = browser({ driver, url, properties, report, capture: "always" });
 
         let result = await sut.run([...edit, expectVisible(text("Saved Ada"))]);
 
@@ -153,6 +153,32 @@ describe("run", () => {
         }
     });
 
+    test("replays a failure with screenshots and reports its exact steps", async () => {
+        let sut = browser({ driver, url, properties: [noConsoleErrors], report: ".output/capture.html" });
+        let steps = [fill(field("First name"), "Ada"), click(button("Log"))];
+
+        let failure = await capture(sut.run(steps));
+
+        let [original, replay] = failure.result.runs;
+        expect(original!.frames.map(frame => !!frame.image)).toEqual([false, false, true]);
+        expect(replay!.frames.map(frame => !!frame.image)).toEqual([true, true, true]);
+        expect(failure.trace).toBe(replay!);
+        expect(failure.message).toContain("await ui.replay(" + JSON.stringify(steps) + ");");
+    }, 15000);
+
+    test("keeps the original failure if its replay passes", async () => {
+        let attempts = 0;
+        let sut = browser({
+            driver, url, reset() { attempts++; }, report: ".output/unconfirmed.html",
+            properties: [property("Fails once", always(() => attempts > 1))]
+        });
+
+        let failure = await capture(sut.run([click(save)]));
+
+        expect(failure.trace).toBe(failure.result.runs[0]!);
+        expect(failure.result.runs.map(run => !!run.failure)).toEqual([true, false]);
+    }, 15000);
+
     test("shrinks generated input to reproduce the same error", async () => {
         let sut = browser({ driver, url, properties: [noConsoleErrors] });
 
@@ -164,12 +190,18 @@ describe("run", () => {
     }, 30000);
 });
 
-test("a shared report opens the failure and switches screenshots, checks and replay steps together", async () => {
+test("a shared report opens the replayed failure and switches screenshots, checks and replay steps together", async () => {
     let report = htmlReport(".output/browser.html", "Browser checks");
     let profile = browser({ driver, url, report: report.scenario("Edit </script>") });
     let broken = browser({ driver, url, properties: [noConsoleErrors], report: report.scenario("Logging") });
+    let attempts = 0;
+    let flaky = browser({
+        driver, url, reset() { attempts++; }, report: report.scenario("Flaky"),
+        properties: [property("Fails once", always(() => attempts > 1))]
+    });
     await profile.run([...edit, ...Array.from({ length: 7 }, () => expectVisible(save))]);
     await capture(broken.run([click(button("Log"))]));
+    await capture(flaky.run([click(save)]));
     await report.save();
 
     using view = new Bun.WebView({ width: 1000, height: 780, backend: chromeBackend });
@@ -177,12 +209,19 @@ test("a shared report opens the failure and switches screenshots, checks and rep
     expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Logging");
     expect(await view.evaluate('document.querySelector("#checks .failed").textContent')).toBe("✕No console errors");
     expect(await view.evaluate('document.querySelector("#events").textContent')).toContain("Bad log");
+    expect(await view.evaluate('document.querySelector("#attempts [aria-current=true]").textContent')).toBe("✕Replay with screenshots");
+    expect(await view.evaluate('document.querySelector("#screen").hidden')).toBe(false);
+    expect(await view.evaluate('document.querySelector("#unconfirmed").hidden')).toBe(true);
+    await view.click("#scenarios button:last-child");
+    expect(await view.evaluate('document.querySelector("#attempts [aria-current=true]").textContent')).toBe("✕Original failure");
+    expect(await view.evaluate('document.querySelector("#unconfirmed").hidden')).toBe(false);
     await view.click("#scenarios button:first-child");
     await view.scrollTo("#steps button:nth-child(10)");
     await view.click("#steps button:nth-child(10)");
     expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Edit </script>");
     expect(await view.evaluate('document.querySelector("#failure").hidden')).toBe(true);
     expect(await view.evaluate('document.querySelector("#screen").alt')).toContain("Step 10");
+    expect(await view.evaluate('document.querySelector("#blank").hidden')).toBe(false);
     expect(await view.evaluate('document.querySelector("#events").textContent')).toBe("");
     expect(await view.evaluate('document.querySelector("#code").textContent')).toContain("Ada");
     expect(await view.evaluate(`(() => {
@@ -190,7 +229,7 @@ test("a shared report opens the failure and switches screenshots, checks and rep
         number.selectNodeContents(document.querySelector("#steps [aria-current=true] .mark"));
         return number.getClientRects().length;
     })()`)).toBe(1);
-}, 15000);
+}, 30000);
 
 describe("explore", () => {
     test("discovers inputs and honors custom values and exclusions after setup", async () => {
@@ -213,6 +252,7 @@ describe("explore", () => {
 
         expect(steps).toEqual(failure.trace.steps);
         expect(steps).toHaveLength(2);
+        expect(failure.result.runs[failure.trace.replayedRunIndex!]!.steps).toEqual(steps);
         let replay = browser({ driver, url: url + "explore", properties: [noConsoleErrors] });
         await expect(replay.replay(steps)).rejects.toThrow("No console errors — Bad log");
     }, 30000);

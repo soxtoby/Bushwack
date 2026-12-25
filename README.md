@@ -11,7 +11,7 @@ On Windows, Bushwack disables `AutofillAiWalletPrivatePasses` and `AutofillAmbie
 | Command | Purpose |
 | --- | --- |
 | `bun check` | Typecheck the library, tests and examples |
-| `bun run test` | Run browser tests under Bun and inspect `.output/profile.html` and `.output/failure.html` |
+| `bun run test` | Run browser tests under Bun and inspect `.output/profile.html`, `.output/failure.html` and `.output/browser.html` |
 | `bun run test:node` | Run Vitest under Node with a Bun worker |
 | `bun test:example` | Find a deliberate child fare bug and print a link to the screenshot report. Exits with code 1 |
 | `bun test:example:verify` | Run all four ferry tests, including replay against the fixed app |
@@ -82,7 +82,7 @@ test("Explore editing", async () => {
 }, 60000);
 ```
 
-Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases and shrinking. Every attempt opens a WebView, clears cookies and origin storage and calls the optional `reset()` hook before navigation. Overlapping WebView sessions use separate Chrome processes to isolate cookies and storage. Limit test concurrency to fit the available memory and CPU. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
+Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases, shrinking and, with a report, one replay of the failing steps. A test that times out during the replay loses its failure message. Every attempt opens a WebView, clears cookies and origin storage and calls the optional `reset()` hook before navigation. Overlapping WebView sessions use separate Chrome processes to isolate cookies and storage. Limit test concurrency to fit the available memory and CPU. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
 
 ## What gets checked
 
@@ -101,7 +101,17 @@ Use the runner's own `test` function. Adjust its timeout to cover browser startu
 
 ## Reports
 
-Share an `htmlReport` across tests and save it once in the test runner's teardown hook. Each call records a named scenario, including all attempts, screenshots, checks and diagnostics. The first failed scenario opens automatically. Use **Replay steps** to copy the selected attempt or download its steps as JSON.
+Share an `htmlReport` across tests and save it once in the test runner's teardown hook. Each call records a named scenario, including all attempts, checks and diagnostics. The first failed scenario opens automatically. Use **Replay steps** to copy the selected attempt or download its steps as JSON.
+
+Screenshots follow the `capture` setting. It only applies when `report` is set.
+
+| `capture` | Screenshots |
+| --- | --- |
+| `"failure"` (default) | None while a scenario passes. A failing attempt records the screen where it stopped. Bushwack then replays the final failing steps once and records every step |
+| `"always"` | Every step of every attempt, including attempts made while reducing a failure |
+| `"never"` | None, and no replay |
+
+The default keeps passing runs fast. In CI, upload the report file as a build artifact for failed builds. The report opens on **Replay with screenshots**. If the replay passes or fails differently, the report opens on the original failure instead and says the replay did not reproduce it. Such a failure may depend on timing.
 
 ```ts
 import { afterAll } from "bun:test";
@@ -131,4 +141,4 @@ let steps = JSON.parse(await readFile(".output/profile.html.json", "utf8"));
 await ui.replay(steps);
 ```
 
-Successful calls return `{ seed, runs }`. Inspect each trace's `untriggered` list for rules that never fired. A thrown `Failure` includes `result` and `trace`. Use `regression(error.trace)` for a pasteable scripted example. Generated cases shrink through fast-check. Exploration removes concrete steps in reverse order while preserving the failure. Neither guarantees a globally minimal example.
+Successful calls return `{ seed, runs }`. Inspect each trace's `untriggered` list for rules that never fired. A thrown `Failure` includes `result` and `trace`. Its message ends with a one-line `await ui.replay([...]);` call holding the exact failing steps, so a failure can be reproduced from the test log alone. The message includes raw input values. Keep logs private. Use `regression(error.trace)` for a pasteable scripted example. Generated cases shrink through fast-check. Exploration removes concrete steps in reverse order while preserving the failure. Neither guarantees a globally minimal example.

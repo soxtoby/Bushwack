@@ -70,6 +70,7 @@ function ferry(name: string, { query = "", properties = [] }: { query?: string; 
         driver: webview(),
         url: server.url.href + query,
         properties: [...sharedProperties, ...properties],
-        report: report.scenario(name)
+        report: report.scenario(name),
+        capture: "always"
     });
 }

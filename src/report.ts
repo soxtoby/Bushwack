@@ -18,6 +18,7 @@ export interface Trace {
     failure?: string;
     violation?: { property: string; detail: string };
     shrinking: boolean;
+    replayedRunIndex?: number | undefined;
 }
 
 export interface Result {
@@ -27,7 +28,12 @@ export interface Result {
 
 export class Failure extends Error {
     constructor(readonly result: Result, readonly trace: Trace, cause: unknown) {
-        super([trace.failure, "Seed " + result.seed, ...trace.frames.map(frame => frame.label.split(" · ")[0])].join("\n"), { cause });
+        super([
+            trace.failure,
+            "Seed " + result.seed,
+            ...trace.frames.map(frame => frame.label.split(" · ")[0]),
+            "Replay with await ui.replay(" + JSON.stringify(trace.steps) + ");"
+        ].join("\n"), { cause });
         Object.defineProperty(this, "result", { enumerable: false });
         Object.defineProperty(this, "trace", { enumerable: false });
     }
@@ -112,6 +118,7 @@ h1{font-size:clamp(19px,1.6vw,25px);margin:0;line-height:1.3}
 #attempts:empty{display:none}
 #attempts button{display:flex;gap:6px;align-items:baseline;font-size:14px;padding:6px 10px;border-radius:5px;border:1px solid #ccd8dd}
 #attempts button[aria-current=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor;background:white;font-weight:600}
+#unconfirmed{margin:8px 0 0;font-size:14px}#blank{margin:0;padding:28px 16px;text-align:center;color:#536772;background:white;border:1px dashed #ccd8dd}
 #failure{margin:16px 0 0;padding:12px 16px;background:#fff0ee;border-left:4px solid #b12a35;color:#93212c}
 #context{font-size:14px;font-weight:650}#detail{font-size:clamp(17px,1.4vw,22px);font-weight:650;color:#451a20;margin:3px 0 0}
 .toolbar{margin:16px 0 10px;font-size:14px}
@@ -139,7 +146,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
 <article id="viewer">
   <div class="heading"><h1 id="scenario"></h1><span id="seed"></span></div>
   <nav aria-label="Attempts" id="attempts"></nav>
-  <section id="failure" aria-live="polite" hidden><div id="context"></div><p id="detail"></p></section>
+  <section id="failure" aria-live="polite" hidden><div id="context"></div><p id="detail"></p><p id="unconfirmed">Replaying these steps with screenshots did not reproduce this failure. It may depend on timing.</p></section>
   <div class="toolbar">
     <span id="position"></span><span id="stepName" aria-live="polite"></span>
     <div class="controls">
@@ -147,7 +154,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
       <button id="next" aria-label="Next step" title="Next step (→)">→</button>
     </div>
   </div>
-  <img alt="Recorded screen" id="screen"><p id="info"></p><pre id="events"></pre>
+  <img alt="Recorded screen" id="screen"><p id="blank">No screenshot was recorded for this step.</p><p id="info"></p><pre id="events"></pre>
   <details><summary>Replay steps</summary><pre id="code"></pre><a id="download" download="steps.json">Download steps as JSON</a></details>
 </article>
 </main>
@@ -222,9 +229,11 @@ function showScenario(scenario){
   let attempts = get("attempts");
   attempts.replaceChildren();
   let trial = 0;
+  let found = scenario.runs.find(run => run.replayedRunIndex != null)?.replayedRunIndex ?? scenario.failureIndex;
   if(scenario.runs.length > 1) scenario.runs.forEach((run,i) => {
     let name = "Run " + (i+1);
-    if(run.shrinking) name = i === scenario.failureIndex ? "Reduced failure" : "Trial " + (++trial);
+    if(run.replayedRunIndex != null) name = "Replay with screenshots";
+    else if(run.shrinking) name = i == found ? "Reduced failure" : "Trial " + (++trial);
     else if(run.failure) name = "Original failure";
     let button = outcome("button",name,run.failure);
     button.title = (run.failure ? "Failed" : "Passed") + " after " + run.frames.length + " steps";
@@ -241,6 +250,7 @@ function showAttempt(scenario,index){
     let step = "Step " + run.frames.length + " · " + run.frames.at(-1).label;
     get("context").textContent = run.violation ? "Check failed at " + step + " — " + run.violation.property : step + " failed";
     get("detail").textContent = run.violation?.detail || run.failure;
+    get("unconfirmed").hidden = run.replayedRunIndex != null || index != scenario.failureIndex || !scenario.runs.some(other => other.replayedRunIndex != null);
   }
   let checks = Object.keys(run.hits).map(name => {
     if(name === run.violation?.property) return outcome("li",name,true);
@@ -280,6 +290,7 @@ function showAttempt(scenario,index){
     get("next").onclick = () => showStep(i+1);
     get("info").textContent = (frame.url || "") + " · " + frame.observations + " observations";
     get("screen").hidden = !frame.image;
+    get("blank").hidden = !!frame.image;
     get("screen").alt = "Step " + (i+1) + " · " + frame.label;
     if(frame.image) get("screen").src = "data:image/png;base64," + frame.image;
     get("events").textContent = frame.diagnostics.map(e=>e.message).join("\\n");
