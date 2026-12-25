@@ -5,7 +5,7 @@ import * as fc from "fast-check";
 import {
     after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, Failure, field, fill,
     hasValue, hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, readOnly, requestsExcept, role,
-    link, press, property, select, type State, type Step, text, until, visible, when, within
+    link, press, property, select, settled, type State, type Step, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
@@ -168,6 +168,16 @@ describe("run", () => {
         let sut = browser({ driver, url: url + "route?stuck", properties: [renders] });
 
         await expect(sut.run([click(button("Go"))])).rejects.toThrow("Navigation renders — eventually timed out");
+    });
+
+    test("reads from the page in a settled check", async () => {
+        let reachable = property("Script is reachable", settled(async (_, page) =>
+            await page.read(async path => (await fetch(path)).status, "/slow.js") == 200));
+        let sut = browser({ driver, url, properties: [reachable] });
+
+        let result = await sut.run([click(save)]);
+
+        expect(result.runs[0]!.hits[reachable.name]).toBe(2);
     });
 
     test("types the resolved value and records the scripted one", async () => {

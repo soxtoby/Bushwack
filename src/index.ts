@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Locator, Property, Step } from "./api.js";
+import type { Action, Locator, Page, Property, Step } from "./api.js";
 import type { Control, Driver, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
@@ -149,6 +149,9 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: Scenario, choices: Choose[], screenshots: boolean) {
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
+    let page: Page = {
+        read: (callback, argument) => session.evaluate("(" + callback + ")(" + JSON.stringify(argument) + ")") as Promise<any>
+    };
 
     async function read(discover: boolean) {
         let reading = await session.read(discover);
@@ -177,6 +180,8 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             if (!ready)
                 await delay(10);
         } while (!ready);
+
+        monitor.judgeDiagnostics();
     }
 
     async function step(action?: Step) {
@@ -191,28 +196,38 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             monitor.action(action, await session.perform(await config.resolve?.(action) ?? action));
 
         await settle(action);
+        await monitor.checkSettled(page);
         if (screenshots)
             frame.image = await session.screenshot();
     }
 
-    await step();
-    for (let action of steps)
-        await step(action);
+    try {
+        await step();
+        for (let action of steps)
+            await step(action);
 
-    for (let choose of choices) {
-        let reading = await read(true);
-        let action = choose(reading.controls, monitor.latest!.url);
-        if (!action)
-            break;
+        for (let choose of choices) {
+            let reading = await read(true);
+            monitor.judgeDiagnostics();
+            let action = choose(reading.controls, monitor.latest!.url);
+            if (!action)
+                break;
 
-        await step(action);
+            await step(action);
+        }
+
+        if (config.report)
+            await read(false);
+
+        while (monitor.waiting)
+            await settle();
+
+        monitor.judgeDiagnostics();
+    } catch (error) {
+        // A failed request or logged error usually explains what went wrong after it, so one still waiting to be judged is reported first.
+        monitor.judgeDiagnostics();
+        throw error;
     }
-
-    if (config.report)
-        await read(false);
-
-    while (monitor.waiting)
-        await settle();
 }
 
 function describe(step?: Step) {

@@ -85,6 +85,7 @@ export function connect(): Session {
             };
         },
         perform: action => perform(view, action),
+        evaluate: script => view.evaluate(script),
         screenshot: () => view.screenshot({ encoding: "base64" }),
         async close() {
             view.close();

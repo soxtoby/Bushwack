@@ -1,4 +1,4 @@
-import type { Action, Locator, Predicate, Property, Requirement, Step } from "./api.js";
+import type { Action, Diagnostic, Locator, Page, Predicate, Property, Requirement, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Watch } from "./driver.js";
 
 export class Violation extends Error {
@@ -20,6 +20,7 @@ export class Monitor {
     hits: Record<string, number> = Object.create(null);
     latest?: Observation;
     private pending: Obligation[] = [];
+    private diagnostics: Diagnostic[] = [];
     private holding = new Set<string>();
 
     constructor(private readonly properties: readonly Property[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
@@ -37,7 +38,7 @@ export class Monitor {
                     this.register(formula.then);
             } else if (isRequirement(formula)) {
                 this.registerRequirement(formula);
-            } else if (formula.kind != "diagnostic") {
+            } else if (formula.kind == "always" || formula.kind == "never") {
                 this.register(formula.condition);
             }
         }
@@ -67,13 +68,7 @@ export class Monitor {
     }
 
     observe(reading: Reading) {
-        for (let event of reading.diagnostics) {
-            for (let { name: propertyName, formula } of this.properties) {
-                if (formula.kind == "diagnostic" && !formula.accepts(event))
-                    throw new Violation(propertyName, event.message);
-            }
-        }
-
+        this.diagnostics.push(...reading.diagnostics);
         for (let state of reading.observations) {
             let initial = !this.latest;
             this.latest = state;
@@ -81,11 +76,9 @@ export class Monitor {
                 if (formula.kind == "always" || formula.kind == "never") {
                     this.hit(propertyName);
                     let result = this.test(formula.condition);
-                    if (typeof result == "object")
-                        throw new Violation(propertyName, result.failure, formula.kind);
-                    if (result != (formula.kind == "always")) {
+                    if (typeof result == "object" || result != (formula.kind == "always")) {
                         let detail = formula.kind == "always" ? "The required condition was false." : "A forbidden condition was true.";
-                        throw new Violation(propertyName, detail, formula.kind);
+                        throw new Violation(propertyName, explain(result, detail), formula.kind);
                     }
                 } else if (formula.kind == "when") {
                     this.checkWhen(propertyName, formula.condition, formula.then, state);
@@ -94,6 +87,34 @@ export class Monitor {
                 }
             }
             this.pending = this.pending.filter(item => this.outstanding(item, state));
+        }
+    }
+
+    /** Judges the diagnostics gathered since the last call against the screen the page has settled on. */
+    judgeDiagnostics() {
+        let state: State = this.latest ?? { url: "", text: "", timeMs: 0 };
+        for (let event of this.diagnostics.splice(0)) {
+            for (let { name: propertyName, formula } of this.properties) {
+                if (formula.kind == "diagnostic" && !formula.accepts(event, state))
+                    throw new Violation(propertyName, event.message);
+            }
+        }
+    }
+
+    async checkSettled(page: Page) {
+        for (let { name: propertyName, formula } of this.properties) {
+            if (formula.kind == "settled" && this.latest) {
+                this.hit(propertyName);
+                let verdict: Verdict;
+                try {
+                    verdict = await formula.check(this.latest, page, this.performed);
+                } catch (error) {
+                    verdict = { failure: error instanceof Error ? error.message : String(error) };
+                }
+
+                if (typeof verdict == "object" || !verdict)
+                    throw new Violation(propertyName, explain(verdict, "The check failed once the page had settled."), "settled");
+            }
         }
     }
 
@@ -178,6 +199,10 @@ export class Monitor {
         if (timeMs > item.deadlineMs)
             throw new Violation(item.property, item.rule.kind + " timed out after " + (item.deadlineMs - item.startMs) + " ms");
     }
+}
+
+function explain(verdict: Verdict, detail: string) {
+    return typeof verdict == "object" ? verdict.failure : detail;
 }
 
 function isRequirement(value: Predicate | Requirement | Property["formula"]): value is Requirement {

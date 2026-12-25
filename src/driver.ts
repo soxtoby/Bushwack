@@ -27,6 +27,7 @@ export interface Session {
     open(url: string, watch: Watch): Promise<void>;
     read(discover: boolean): Promise<Reading>;
     perform(action: Action): Promise<{ timeMs: number; matches: number[] }>;
+    evaluate(script: string): Promise<unknown>;
     screenshot(): Promise<string>;
     close(): Promise<void>;
 }

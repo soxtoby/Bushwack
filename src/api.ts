@@ -56,6 +56,12 @@ export interface State {
     timeMs: number;
 }
 
+export interface Page {
+    /** Runs a standalone function in the page and returns its JSON result. The function cannot capture local variables, so pass values through the argument. */
+    read<T, A = undefined>(callback: (argument: A) => T, argument?: A): Promise<Awaited<T>>;
+}
+
+export type Verdict = boolean | { failure: string };
 export type Predicate<T = boolean> = Condition<string | (() => string)> | ((state: State, steps: readonly Step[]) => T);
 export type Requirement =
     | { kind: "next"; condition: Predicate }
@@ -70,11 +76,12 @@ export interface Diagnostic {
 }
 
 export type Formula = Requirement
-    | { kind: "always"; condition: Predicate<boolean | { failure: string }> }
+    | { kind: "always"; condition: Predicate<Verdict> }
+    | { kind: "settled"; check: (state: State, page: Page, steps: readonly Step[]) => Verdict | Promise<Verdict> }
     | { kind: "never"; condition: Predicate }
     | { kind: "after"; action: Action; then: Requirement }
     | { kind: "when"; condition: Predicate; then: Predicate | Requirement }
-    | { kind: "diagnostic"; accepts: (event: Diagnostic) => boolean };
+    | { kind: "diagnostic"; accepts: (event: Diagnostic, state: State) => boolean };
 
 export interface Property {
     readonly name: string;
@@ -85,7 +92,8 @@ export function property(propertyName: string, formula: Formula): Property {
     return { name: propertyName, formula };
 }
 
-export let always = (condition: Predicate<boolean | { failure: string }>): Formula => ({ kind: "always", condition });
+export let always = (condition: Predicate<Verdict>): Formula => ({ kind: "always", condition });
+export let settled = (check: (state: State, page: Page, steps: readonly Step[]) => Verdict | Promise<Verdict>): Formula => ({ kind: "settled", check });
 export let never = (condition: Predicate): Formula => ({ kind: "never", condition });
 export let next = (condition: Predicate): Requirement => ({ kind: "next", condition });
 export let eventually = (condition: Predicate) => ({
@@ -101,10 +109,10 @@ export let noConsoleErrors = property("No console errors", { kind: "diagnostic",
 export let noPageErrors = property("No uncaught page errors", { kind: "diagnostic", accepts: event => event.kind != "exception" });
 export let noFailedRequests = requestsExcept();
 
-export function requestsExcept(allow: (event: Diagnostic) => boolean = () => false): Property {
+export function requestsExcept(allow: (event: Diagnostic, state: State) => boolean = () => false): Property {
     return property("No failed requests", {
         kind: "diagnostic",
-        accepts: event => event.kind != "http" && event.kind != "network" || allow(event)
+        accepts: (event, state) => event.kind != "http" && event.kind != "network" || allow(event, state)
     });
 }
 

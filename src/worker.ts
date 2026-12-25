@@ -11,6 +11,7 @@ try {
                 case "open": value = await session.open(args[0], args[1]); break;
                 case "read": value = await session.read(args[0]); break;
                 case "perform": value = await session.perform(args[0]); break;
+                case "evaluate": value = await session.evaluate(args[0]); break;
                 case "screenshot": value = await session.screenshot(); break;
                 default: throw new Error("Unknown driver operation");
             }

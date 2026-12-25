@@ -63,6 +63,7 @@ function subprocess(): Session {
         open: (...args) => call("open", ...args),
         read: (...args) => call("read", ...args),
         perform: (...args) => call("perform", ...args),
+        evaluate: (...args) => call("evaluate", ...args),
         screenshot: () => call("screenshot"),
         async close() {
             worker.stdin.end();
