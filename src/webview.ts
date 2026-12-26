@@ -24,13 +24,14 @@ export interface Tab extends Session {
 export function createTab(): Tab {
     let diagnostics: Diagnostic[] = [];
     let observations: Observation[] = [];
-    let pending = new Map<string, string>();
+    let pending = new Set<string>();
+    let requestUrls = new Map<string, string>();
     let view: WebView | undefined;
     let left: Promise<boolean> | undefined;
     let watchScriptId: string | undefined;
 
     return {
-        async open(url, watch) {
+        async open(url, watch, allowedOrigins) {
             if (view && !await left) {
                 view.close();
                 view = undefined;
@@ -40,11 +41,12 @@ export function createTab(): Tab {
             diagnostics = [];
             observations = [];
             pending.clear();
+            requestUrls.clear();
 
-            let origin = new URL(url).origin;
-            await clearState(view, origin);
+            let origins = [new URL(url).origin, ...allowedOrigins];
+            await clearState(view, origins);
             await view.cdp("Network.setBlockedURLs", {
-                urlPatterns: [{ urlPattern: origin + "/*", block: false }, { urlPattern: "*://*:*/*", block: true }]
+                urlPatterns: [...origins.map(origin => ({ urlPattern: origin + "/*", block: false })), { urlPattern: "*://*:*/*", block: true }]
             });
             await replaceWatch(view, watch);
 
@@ -109,15 +111,18 @@ export function createTab(): Tab {
         });
         events.addEventListener("Network.requestWillBeSent", event => {
             let { type, requestId, request } = (event as MessageEvent).data;
+            requestUrls.set(requestId, request.url);
             if (type == "Fetch" || type == "XHR")
-                pending.set(requestId, request.url);
+                pending.add(requestId);
         });
         events.addEventListener("Network.loadingFinished", event => pending.delete((event as MessageEvent).data.requestId));
         events.addEventListener("Network.loadingFailed", event => {
-            let { requestId, errorText, canceled } = (event as MessageEvent).data;
-            let url = pending.get(requestId);
+            let { requestId, errorText, canceled, blockedReason } = (event as MessageEvent).data;
+            let url = requestUrls.get(requestId);
             pending.delete(requestId);
-            if (!canceled)
+            if (blockedReason == "inspector")
+                diagnostics.push({ kind: "network", url, message: "Blocked " + url + " because its origin is not in allowedOrigins" });
+            else if (!canceled)
                 diagnostics.push({ kind: "network", url, message: errorText + " " + (url ?? "") });
         });
         events.addEventListener("Network.responseReceived", event => {
@@ -139,14 +144,38 @@ export function createTab(): Tab {
 }
 
 /** Clears what the server and page scripts can store. `leavePage` clears what belongs to the tab. */
-async function clearState(view: WebView, origin: string) {
+async function clearState(view: WebView, origins: string[]) {
+    // "all" also clears Chrome's shader cache, which pages cannot read and which takes longer than everything else together.
+    let storageTypes = "cookies,file_systems,indexeddb,local_storage,service_workers,cache_storage";
     await view.cdp("Network.clearBrowserCookies");
-    await view.cdp("Storage.clearDataForOrigin", {
-        origin,
-        // "all" also clears Chrome's shader cache, which pages cannot read and which takes longer than everything else together.
-        storageTypes: "cookies,file_systems,indexeddb,local_storage,service_workers,cache_storage"
-    });
+    // Bun rejects a CDP call while another is pending.
+    for (let origin of origins)
+        await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes });
+
+    for (let storageKey of frameStorageKeys(origins))
+        await view.cdp("Storage.clearDataForStorageKey", { storageKey, storageTypes }).catch(ignoreImpossibleKey);
+
     await view.cdp("Page.resetNavigationHistory");
+}
+
+/** Chrome keeps what a frame stores separately for each site that embeds it. */
+function frameStorageKeys(origins: string[]) {
+    return origins.flatMap(frameOrigin =>
+        origins.filter(pageOrigin => pageOrigin != frameOrigin)
+            .flatMap(possibleSites)
+            .map(site => frameOrigin + "/^0" + site));
+}
+
+/** A site is the registrable part of a host name, such as example.co.uk. Finding it takes a list of public suffixes, so this returns every candidate. Nothing is stored under the wrong ones. */
+function possibleSites(origin: string) {
+    let { protocol, hostname } = new URL(origin);
+    let labels = hostname.split(".");
+    return labels.map((_, index) => protocol + "//" + labels.slice(index).join("."));
+}
+
+function ignoreImpossibleKey(error: Error) {
+    if (!error.message.includes("Unable to deserialize storage key"))
+        throw error;
 }
 
 /** Resolves to whether the tab is left on a blank page that carries nothing over. */

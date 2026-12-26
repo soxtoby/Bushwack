@@ -5,7 +5,7 @@ import * as fc from "fast-check";
 import {
     after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, Failure, field, fill,
     hasValue, hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, readOnly, requestsExcept, role,
-    link, press, property, select, settled, type State, type Step, text, until, visible, when, within
+    link, press, rule, select, settled, type State, type Step, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
@@ -25,28 +25,28 @@ let lockEmail = [
     click(button("Lock")), expectState(readOnly(email))
 ];
 let diagnostics = [noConsoleErrors, noPageErrors, noFailedRequests] as const;
-let saving = property("Save is disabled during progress", when(visible(progress), disabled(save)));
-let properties = [
+let saving = rule("Save is disabled during progress", when(visible(progress), disabled(save)));
+let rules = [
     ...diagnostics,
-    property("Save shows progress", after(click(save), eventually(visible(progress)).within(500))),
+    rule("Save shows progress", after(click(save), eventually(visible(progress)).within(500))),
     saving,
-    property("Save completes", after(click(save), eventually(visible(text("Saved Ada"))).within(1000))),
-    property("Stay on site", always(state => state.url.startsWith(url))),
-    property("Cancel hides progress", after(click(button("Cancel")), next(hidden(progress))))
+    rule("Save completes", after(click(save), eventually(visible(text("Saved Ada"))).within(1000))),
+    rule("Stay on site", always(state => state.url.startsWith(url))),
+    rule("Cancel hides progress", after(click(button("Cancel")), next(hidden(progress))))
 ] as const;
 let polls = 0;
 afterAll(() => server.stop(true));
 
 describe("browser", () => {
     test("rejects duplicate names across groups before running", () => {
-        let extra = [property("No console errors", always(visible(save)))];
+        let extra = [rule("No console errors", always(visible(save)))];
 
-        expect(() => browser({ driver, url, properties: [...diagnostics, ...extra] }))
-            .toThrow('Duplicate property name "No console errors"');
+        expect(() => browser({ driver, url, rules: [...diagnostics, ...extra] }))
+            .toThrow('Duplicate rule name "No console errors"');
     });
 
-    test("rejects blank property names", () => {
-        expect(() => browser({ driver, url, properties: [property("  ", always(visible(save)))] }))
+    test("rejects blank rule names", () => {
+        expect(() => browser({ driver, url, rules: [rule("  ", always(visible(save)))] }))
             .toThrow("non-empty name");
     });
 });
@@ -54,7 +54,7 @@ describe("browser", () => {
 describe("run", () => {
     test("captures a transient spinner, populated field and untriggered rules", async () => {
         let report = ".output/profile.html";
-        let sut = browser({ driver, url, properties, report, capture: "always" });
+        let sut = browser({ driver, url, rules, report, capture: "always" });
 
         let result = await sut.run([...edit, expectVisible(text("Saved Ada"))]);
 
@@ -68,39 +68,39 @@ describe("run", () => {
         expect(html).toContain("No console errors");
     });
 
-    test("waits for outstanding properties after the final action", async () => {
-        let sut = browser({ driver, url, properties: [
-            property("Transition", after(click(save), next(visible(progress)))),
-            property("Remains disabled", after(click(save), until(disabled(save), visible(text("Saved Ada"))).within(1000))),
-            property("Finished", after(click(save), eventually(visible(text("Saved Ada"))).within(1000)))
+    test("waits for outstanding rules after the final action", async () => {
+        let sut = browser({ driver, url, rules: [
+            rule("Transition", after(click(save), next(visible(progress)))),
+            rule("Remains disabled", after(click(save), until(disabled(save), visible(text("Saved Ada"))).within(1000))),
+            rule("Finished", after(click(save), eventually(visible(text("Saved Ada"))).within(1000)))
         ] });
 
         await sut.run(edit);
     });
 
     test("fails if the loading indicator is missing", async () => {
-        let sut = browser({ driver, url: url + "broken", properties });
+        let sut = browser({ driver, url: url + "broken", rules });
 
         await expect(sut.run(edit)).rejects.toThrow("Save shows progress — eventually timed out");
     });
 
     test("detects a transient forbidden state", async () => {
-        let sut = browser({ driver, url, properties: [property("Progress is forbidden", never(visible(progress)))] });
+        let sut = browser({ driver, url, rules: [rule("Progress is forbidden", never(visible(progress)))] });
 
         await expect(sut.run(edit)).rejects.toThrow("forbidden");
     });
 
     test("keeps checking after full document navigation", async () => {
-        let sut = browser({ driver, url, properties: [
-            property("Navigated", after(click(link("More")), eventually(visible(button("Edit"))).within(1500)))
+        let sut = browser({ driver, url, rules: [
+            rule("Navigated", after(click(link("More")), eventually(visible(button("Edit"))).within(1500)))
         ] });
 
         await sut.run([click(link("More")), click(button("Edit")), expectVisible(field("Name"))]);
     });
 
     test("observes unchanged state and supports keyboard and select actions", async () => {
-        let sut = browser({ driver, url, properties: [
-            property("Unchanged", after(click(button("Store")), next(visible(save))))
+        let sut = browser({ driver, url, rules: [
+            rule("Unchanged", after(click(button("Store")), next(visible(save))))
         ] });
 
         await sut.run([
@@ -114,18 +114,18 @@ describe("run", () => {
         ["Log", noConsoleErrors, "Bad log"], ["Crash", noPageErrors, "Bad script"], ["Request", noFailedRequests, "503"]
     ] as const) {
         test("reports " + label + " diagnostics", async () => {
-            let sut = browser({ driver, url, properties: [rule] });
+            let sut = browser({ driver, url, rules: [rule] });
 
             let failure = await capture(sut.run([click(button(label))]));
-            expect(failure.trace.violation?.property).toBe(rule.name);
+            expect(failure.trace.violation?.rule).toBe(rule.name);
             expect(failure.trace.failure).toStartWith(rule.name + " — ");
             expect(failure.trace.failure).toContain(message);
         });
     }
 
     test("accepts a read-only field holding the value expected at run time", async () => {
-        let lockedValue = property("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "ada@example.test")));
-        let sut = browser({ driver, url: url + "fields", properties: [lockedValue] });
+        let lockedValue = rule("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "ada@example.test")));
+        let sut = browser({ driver, url: url + "fields", rules: [lockedValue] });
 
         let result = await sut.run(lockEmail);
 
@@ -133,18 +133,18 @@ describe("run", () => {
     });
 
     test("reports a read-only field holding another value", async () => {
-        let lockedValue = property("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "grace@example.test")));
-        let sut = browser({ driver, url: url + "fields", properties: [lockedValue] });
+        let lockedValue = rule("Locked email keeps its address", when(readOnly(email), hasValue(email, () => "grace@example.test")));
+        let sut = browser({ driver, url: url + "fields", rules: [lockedValue] });
 
         let failure = await capture(sut.run(lockEmail));
 
-        expect(failure.trace.violation?.property).toBe(lockedValue.name);
+        expect(failure.trace.violation?.rule).toBe(lockedValue.name);
         expect(failure.trace.frames.at(-1)!.label).toBe("Click Lock");
     });
 
     test("starts a requirement once when its trigger becomes true", async () => {
-        let renders = property("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(1000)));
-        let sut = browser({ driver, url: url + "route", properties: [renders] });
+        let renders = rule("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(1000)));
+        let sut = browser({ driver, url: url + "route", rules: [renders] });
 
         let result = await sut.run([click(button("Go")), expectVisible(text("Arrived"))]);
 
@@ -153,11 +153,11 @@ describe("run", () => {
 
     test("checks a triggered next requirement at the observation after its trigger", async () => {
         let navigated: State | undefined;
-        let arrives = property("Arrival is checked after navigating", when(
+        let arrives = rule("Arrival is checked after navigating", when(
             state => state.url.includes("/next") && !!(navigated ??= state),
             next(state => state != navigated)
         ));
-        let sut = browser({ driver, url: url + "route", properties: [arrives] });
+        let sut = browser({ driver, url: url + "route", rules: [arrives] });
 
         let result = await sut.run([click(button("Go")), expectVisible(text("Arrived"))]);
 
@@ -165,16 +165,16 @@ describe("run", () => {
     });
 
     test("fails if a triggered requirement is not met in time", async () => {
-        let renders = property("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(300)));
-        let sut = browser({ driver, url: url + "route?stuck", properties: [renders] });
+        let renders = rule("Navigation renders", when(state => state.url.includes("/next"), eventually(visible(text("Arrived"))).within(300)));
+        let sut = browser({ driver, url: url + "route?stuck", rules: [renders] });
 
         await expect(sut.run([click(button("Go"))])).rejects.toThrow("Navigation renders — eventually timed out");
     });
 
     test("reads from the page in a settled check", async () => {
-        let reachable = property("Script is reachable", settled(async (_, page) =>
+        let reachable = rule("Script is reachable", settled(async (_, page) =>
             await page.read(async path => (await fetch(path)).status, "/slow.js") == 200));
-        let sut = browser({ driver, url, properties: [reachable] });
+        let sut = browser({ driver, url, rules: [reachable] });
 
         let result = await sut.run([expectVisible(save), click(save), expectVisible(text("Saved"))]);
 
@@ -182,19 +182,19 @@ describe("run", () => {
     });
 
     test("clicks a button once it stops moving", async () => {
-        let sut = browser({ driver, url: url + "motion", properties: [] });
+        let sut = browser({ driver, url: url + "motion", rules: [] });
 
         await sut.run([click(button("Open")), click(button("Confirm")), expectVisible(text("Confirmed"))]);
     });
 
     test("clicks a button once it is the only match", async () => {
-        let sut = browser({ driver, url: url + "motion", properties: [] });
+        let sut = browser({ driver, url: url + "motion", rules: [] });
 
         await sut.run([click(button("Swap")), click(button("Next")), expectVisible(text("Went next"))]);
     });
 
     test("fills a field once it becomes editable", async () => {
-        let sut = browser({ driver, url: url + "motion", properties: [] });
+        let sut = browser({ driver, url: url + "motion", rules: [] });
 
         await sut.run([click(button("Unlock")), fill(email, "ada@example.test"), expectState(hasValue(email, "ada@example.test"))]);
     });
@@ -213,7 +213,7 @@ describe("run", () => {
         let stepCounts = new Set<number>();
         let sut = browser({
             driver, url, reset(steps) { planned = steps; },
-            properties: [property("Counts steps", always((_, steps) => !!stepCounts.add(steps.length)))]
+            rules: [rule("Counts steps", always((_, steps) => !!stepCounts.add(steps.length)))]
         });
 
         await sut.run(edit);
@@ -223,14 +223,14 @@ describe("run", () => {
     });
 
     test("allows expected HTTP responses", async () => {
-        let sut = browser({ driver, url, properties: [requestsExcept(event => event.status == 503)] });
+        let sut = browser({ driver, url, rules: [requestsExcept(event => event.status == 503)] });
 
         await sut.run([click(button("Request"))]);
     });
 
     test("restarts browser and resets fixture between generated cases", async () => {
         let resets = 0;
-        let sut = browser({ driver, url, reset() { resets++; }, properties: [property("Isolated", never(visible(text("Dirty"))))] });
+        let sut = browser({ driver, url, reset() { resets++; }, rules: [rule("Isolated", never(visible(text("Dirty"))))] });
 
         let result = await sut.run(fc.constant([click(within(role("main"), button("Store")))]), { runs: 2 });
 
@@ -275,9 +275,9 @@ describe("run", () => {
         let second = await webview().connect();
         let watch = { conditions: [], locators: [] };
         try {
-            await first.open(url + "storage?first", watch);
+            await first.open(url + "storage?first", watch, []);
             await first.perform(click(button("Store")), 3000);
-            await second.open(url + "storage?second", watch);
+            await second.open(url + "storage?second", watch, []);
             await second.perform(click(button("Check")), 3000);
             expect((await second.read(false)).observations.at(-1)?.text).toContain("empty / empty");
 
@@ -291,7 +291,7 @@ describe("run", () => {
     });
 
     test("replays a failure with screenshots and reports its exact steps", async () => {
-        let sut = browser({ driver, url, properties: [noConsoleErrors], report: ".output/capture.html" });
+        let sut = browser({ driver, url, rules: [noConsoleErrors], report: ".output/capture.html" });
         let steps = [fill(field("First name"), "Ada"), click(button("Log"))];
 
         let failure = await capture(sut.run(steps));
@@ -307,7 +307,7 @@ describe("run", () => {
         let attempts = 0;
         let sut = browser({
             driver, url, reset() { attempts++; }, report: ".output/unconfirmed.html",
-            properties: [property("Fails once", always(() => attempts > 1))]
+            rules: [rule("Fails once", always(() => attempts > 1))]
         });
 
         let failure = await capture(sut.run([click(save)]));
@@ -317,7 +317,7 @@ describe("run", () => {
     }, 15000);
 
     test("shrinks generated input to reproduce the same error", async () => {
-        let sut = browser({ driver, url, properties: [noConsoleErrors] });
+        let sut = browser({ driver, url, rules: [noConsoleErrors] });
 
         let failure = await capture(sut.run(fc.integer({ min: 1, max: 100 }).map(value =>
             [fill(field("First name"), String(value)), click(button("Log"))]), { seed: 42 }));
@@ -330,11 +330,11 @@ describe("run", () => {
 test("a shared report opens the replayed failure and switches screenshots, checks and replay steps together", async () => {
     let report = htmlReport(".output/browser.html", "Browser checks");
     let profile = browser({ driver, url, report: report.scenario("Edit </script>") });
-    let broken = browser({ driver, url, properties: [noConsoleErrors], report: report.scenario("Logging") });
+    let broken = browser({ driver, url, rules: [noConsoleErrors], report: report.scenario("Logging") });
     let attempts = 0;
     let flaky = browser({
         driver, url, reset() { attempts++; }, report: report.scenario("Flaky"),
-        properties: [property("Fails once", always(() => attempts > 1))]
+        rules: [rule("Fails once", always(() => attempts > 1))]
     });
     await profile.run([...edit, ...Array.from({ length: 7 }, () => expectVisible(save))]);
     await capture(broken.run([click(button("Log"))]));
@@ -374,7 +374,7 @@ test("a shared report opens the replayed failure and switches screenshots, check
 
 describe("explore", () => {
     test("discovers inputs and honors custom values and exclusions after setup", async () => {
-        let sut = browser({ driver, url: url + "explore", properties: [noConsoleErrors] });
+        let sut = browser({ driver, url: url + "explore", rules: [noConsoleErrors] });
 
         let result = await sut.explore({
             setup: [click(button("Edit"))], steps: 1,
@@ -396,7 +396,7 @@ describe("explore", () => {
 
     test("minimizes the concrete trace and replays from disk", async () => {
         let report = ".output/failure.html";
-        let sut = browser({ driver, url: url + "explore", properties: [noConsoleErrors], report });
+        let sut = browser({ driver, url: url + "explore", rules: [noConsoleErrors], report });
 
         let failure = await capture(sut.explore({ setup: [click(button("Edit"))], steps: 3, seed: 42 }));
         let steps = JSON.parse(await readFile(report + ".json", "utf8"));
@@ -404,7 +404,7 @@ describe("explore", () => {
         expect(steps).toEqual(failure.trace.steps);
         expect(steps).toHaveLength(2);
         expect(failure.result.runs[failure.trace.replayedRunIndex!]!.steps).toEqual(steps);
-        let replay = browser({ driver, url: url + "explore", properties: [noConsoleErrors] });
+        let replay = browser({ driver, url: url + "explore", rules: [noConsoleErrors] });
         await expect(replay.replay(steps)).rejects.toThrow("No console errors — Bad log");
     }, 30000);
 });

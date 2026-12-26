@@ -26,7 +26,8 @@ export interface Reading {
 }
 
 export interface Session {
-    open(url: string, watch: Watch): Promise<void>;
+    /** Opens a page that can request things from its own origin and `allowedOrigins`, with nothing stored for any of them. */
+    open(url: string, watch: Watch, allowedOrigins: readonly string[]): Promise<void>;
     read(discover: boolean): Promise<Reading>;
     /** Resolves to null if the target cannot be acted on within `waitMs`. */
     perform(action: Action, waitMs: number): Promise<{ timeMs: number; matches: number[] } | null>;

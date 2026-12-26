@@ -32,7 +32,7 @@ test("Shrink a child overcharge and replay it against both versions", async () =
 
     expect(failure.message).toContain(correctFare.name);
     expect(failure.trace.violation).toEqual({
-        property: correctFare.name,
+        rule: correctFare.name,
         detail: "Expected $18 for 1 adult and 1 child. The ticket shows $24."
     });
     expect(failure.result.runs[0]!.steps.length).toBeGreaterThan(failure.trace.steps.length);

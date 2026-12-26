@@ -1,9 +1,9 @@
 import * as fc from "fast-check";
-import { always, button, click, expectVisible, noConsoleErrors, noFailedRequests, noPageErrors, property, text } from "bushwack";
+import { always, button, click, expectVisible, noConsoleErrors, noFailedRequests, noPageErrors, rule, text } from "bushwack";
 
 export let childFareBug = "?bug=child-fare";
 
-export let correctFare = property("Total matches passenger fares", always(state => {
+export let correctFare = rule("Total matches passenger fares", always(state => {
     let party = state.text.match(/(\d+) adults?, (\d+) child(?:ren)?/);
     let total = state.text.match(/Total\s+\$(\d+)/);
     if (!party || !total)
@@ -14,7 +14,7 @@ export let correctFare = property("Total matches passenger fares", always(state 
     return actual == expected || { failure: `Expected $${expected} for ${party[0].replace(", ", " and ")}. The ticket shows $${actual}.` };
 }));
 
-export let sharedProperties = [noConsoleErrors, noFailedRequests, noPageErrors, correctFare];
+export let sharedRules = [noConsoleErrors, noFailedRequests, noPageErrors, correctFare];
 
 export function groups() {
     return fc.record({

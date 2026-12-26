@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
-import { after, browser, button, click, disabled, eventually, expectVisible, field, fill, htmlReport, property, type Property, role, text, type Trace, visible, when } from "bushwack";
+import { after, browser, button, click, disabled, eventually, expectVisible, field, fill, htmlReport, rule, type Rule, role, text, type Trace, visible, when } from "bushwack";
 import { webview } from "bushwack/bun";
-import { childFareBug, groups, sharedProperties } from "./fares.js";
+import { childFareBug, groups, sharedRules } from "./fares.js";
 import { serveFerry } from "./server.js";
 
 export let server = serveFerry();
@@ -12,14 +12,14 @@ let passenger = field("Lead passenger");
 let progress = visible(role("progressbar", { name: "Booking" }));
 let confirmed = text("Booking confirmed");
 
-let bookingProperties = [
-    property("Booking shows progress", after(click(book), eventually(progress).within(500))),
-    property("Booking is disabled while in progress", when(progress, disabled(book))),
-    property("Booking is confirmed within two seconds", after(click(book), eventually(visible(confirmed)).within(2000)))
+let bookingRules = [
+    rule("Booking shows progress", after(click(book), eventually(progress).within(500))),
+    rule("Booking is disabled while in progress", when(progress, disabled(book))),
+    rule("Booking is confirmed within two seconds", after(click(book), eventually(visible(confirmed)).within(2000)))
 ];
 
 export function familyBooking() {
-    let ui = ferry("Family booking", { properties: bookingProperties });
+    let ui = ferry("Family booking", { rules: bookingRules });
 
     return ui.run([
         click(button("11:30 am")),
@@ -65,11 +65,11 @@ export function replayFix(trace: Trace) {
     return ferry("Replay after fix").replay(trace);
 }
 
-function ferry(name: string, { query = "", properties = [] }: { query?: string; properties?: readonly Property[] } = {}) {
+function ferry(name: string, { query = "", rules = [] }: { query?: string; rules?: readonly Rule[] } = {}) {
     return browser({
         driver: webview(),
         url: server.url.href + query,
-        properties: [...sharedProperties, ...properties],
+        rules: [...sharedRules, ...rules],
         report: report.scenario(name),
         capture: "always"
     });

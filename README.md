@@ -1,181 +1,339 @@
 # Bushwack
 
-Test properties of a real browser UI across scripted examples, generated inputs and exploratory walks. One async API works in Bun and Node test runners.
+Bushwack finds UI bugs you didn't think to write a test for. You write rules that your app must always follow. Bushwack then uses your app in a real browser and tells you when a rule is broken. Bushwack can follow steps you script, try inputs it generates, or explore the app by itself.
 
-## Try it locally
+A typical browser test follows one path with one set of data and checks the few things you remembered to assert. Bushwack adds three things:
 
-Use Bun 1.5 and Chrome or Chromium. Run `bun install` once. The Bun, Vitest and ferry suites run directly from TypeScript. The driver bundles the browser instrumentation in memory once per process.
+- **Rules that are checked throughout.** "The total always matches the fares" is checked at every step of every test, not just where you wrote an assertion.
+- **Many cases from one test.** Generate names, amounts and sequences of clicks instead of picking a few by hand.
+- **Small, repeatable failures.** When a long sequence breaks a rule, Bushwack cuts it down to the steps that matter and gives you a line of code that replays them.
 
-On Windows, Bushwack disables `AutofillAiWalletPrivatePasses` and `AutofillAmbientAutofill` in test Chrome to avoid [a Chromium startup check that can lock Windows accounts](https://issues.chromium.org/issues/541310282). Bun takes launch flags from the first Chrome WebView in each process. Start Bushwack in a fresh process if another tool already created a WebView.
+Tests are plain TypeScript. They run in your existing test runner, such as `bun:test` or Vitest.
 
-| Command | Purpose |
-| --- | --- |
-| `bun check` | Typecheck the library, tests and examples |
-| `bun test tests/runner.test.ts` | Run the runner tests against a fake driver, without a browser |
-| `bun run test` | Run all tests under Bun, including the browser tests, and inspect `.output/profile.html`, `.output/failure.html` and `.output/browser.html` |
-| `bun run test:node` | Run Vitest under Node with a Bun worker |
-| `bun test:example` | Find a deliberate child fare bug and print a link to the screenshot report. Exits with code 1 |
-| `bun test:example:verify` | Run all four ferry tests, including replay against the fixed app |
-| `bun run test:package` | Build and install a tarball in a temporary project, check its types and drive Chrome from Bun and Node |
+## An example
 
-To use a local build in another project, run `bun pm pack` here and install the resulting tarball as a dev dependency there. Install `fast-check@5` alongside it to author generators. The package is ESM. Node runners launch a Bun subprocess via PATH.
-
-## Ferry booking example
-
-Run `bun test:example`. **The failure is intentional.** The [demo](examples/ferry/demo.ts) starts its own server and [generates passenger groups](examples/ferry/fares.ts) until a ticket costs more than the advertised fares.
-
-Open the terminal's **ferry report** link (`.output/ferry.html`). The report opens on **Reduced failure**. Compare **Open page** with **Click Add child** using the left and right arrow keys. The total jumps from $12 to $24. A child costs $6, so the ticket should cost $18.
-
-Choose **Original failure** to see the larger booking. **Trial** buttons show the other attempts Bushwack made while reducing the failure. Select **Replay after fix** in the sidebar to check the corrected fare. The same file contains the family booking, five generated passenger groups, two exploratory walks and both replays.
-
-Run `bun test:example:verify` for the [passing test suite](examples/ferry/booking.test.ts). It writes the same report. The two failed scenarios are intentional. The tests verify that Bushwack catches the bug and reproduces it on replay.
-
-To try it by hand, run `bun run example` and open [Portside](http://127.0.0.1:3000) or [enable the bug](http://127.0.0.1:3000/?bug=child-fare). The local server stores nothing.
-
-## Write a test
-
-Use a disposable application and synthetic data. Exploration can submit forms and delete records. Supply a reset hook for server state. Run cases sharing a fixture sequentially.
-
-Give a `Formula` a name with `property(name, formula)`. The resulting `Property` keeps that name in failures, traces and reports. Built-in checks already have names. Combine groups with array spread. `browser()` accepts `readonly Property[]` and rejects blank or duplicate names before opening a browser.
+This ferry booking page charges $12 per adult and $6 per child. The test states that rule, then tries different groups of passengers:
 
 ```ts
 import { test } from "bun:test";
 import * as fc from "fast-check";
-import {
-    after, browser, button, click, eventually, expectVisible, field, fill,
-    noConsoleErrors, noFailedRequests, noPageErrors, property, role, text, visible
-} from "bushwack";
+import { always, browser, button, click, rule } from "bushwack";
 import { webview } from "bushwack/bun";
 
-let save = button("Save");
-let diagnostics = [noConsoleErrors, noPageErrors, noFailedRequests];
-let showsProgress = property("Saving shows progress",
-    after(click(save), eventually(visible(role("progressbar"))).within(500))
-);
+let fareIsCorrect = rule("Total matches passenger fares", always(state => {
+    let ticket = state.text.match(/(\d+) adults?, (\d+) child[^$]*\$(\d+)/);
+    if (!ticket)
+        return true; // The page is still loading.
+
+    let [, adults, children, total] = ticket;
+    let expected = Number(adults) * 12 + Number(children) * 6;
+    return Number(total) == expected || { failure: `Expected $${expected}. The ticket shows $${total}.` };
+}));
+
 let ui = browser({
     driver: webview(),
-    url: "http://127.0.0.1:3000/profile",
-    properties: [...diagnostics, showsProgress]
+    url: "http://127.0.0.1:3000/?bug=child-fare",
+    rules: [fareIsCorrect]
 });
 
-test("Save a profile", async () => {
+let addPassenger = fc.constantFrom(click(button("Add adult")), click(button("Add child")));
+
+test("Fares add up for any group", async () => {
+    await ui.run(fc.array(addPassenger, { maxLength: 3 }));
+}, 30_000);
+```
+
+The page has a bug: children pay the adult fare. Whichever group reveals it, Bushwack reduces the failure to a single click:
+
+```text
+Total matches passenger fares — Expected $18. The ticket shows $24.
+Seed 404090912
+Open page
+Click Add child
+```
+
+To run it yourself, start the example app with `bun run example`. For a fuller tour, `bun test:example` finds the same bug and writes an HTML report with a screenshot of each step. That command is meant to fail.
+
+## Install
+
+You need [Bun](https://bun.sh) 1.5 and Chrome or Chromium. Tests can run under Node, but `bun` must be on your `PATH` because it drives the browser.
+
+Install Bushwack along with [fast-check](https://fast-check.dev), which generates the inputs:
+
+```sh
+bun add --dev bushwack fast-check@5
+```
+
+Bushwack is an ES module.
+
+## Script a scenario
+
+Start with a path you already know. Pass `run` a list of steps:
+
+```ts
+import { browser, button, click, expectVisible, field, fill, noConsoleErrors, noFailedRequests, noPageErrors, text } from "bushwack";
+import { webview } from "bushwack/bun";
+
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000",
+    rules: [noConsoleErrors, noFailedRequests, noPageErrors]
+});
+
+test("Book a ferry", async () => {
     await ui.run([
-        fill(field("First name"), "Ada"),
-        click(save),
-        expectVisible(text("Saved"))
+        fill(field("Lead passenger"), "Sam Lee"),
+        click(button("Book ferry")),
+        expectVisible(text("Booking confirmed"))
     ]);
-});
-
-test("Try generated names", async () => {
-    await ui.run(fc.string({ minLength: 1, maxLength: 30 }).map(value => [
-        fill(field("First name"), value),
-        click(save)
-    ]), { runs: 10 });
-}, 30000);
-
-test("Explore editing", async () => {
-    await ui.explore({
-        setup: [click(button("Edit"))],
-        inputs: [[field("Email"), fc.emailAddress()]],
-        exclude: [button("Delete account")],
-        steps: 12, runs: 3, seed: 42
-    });
-}, 60000);
+}, 15_000);
 ```
 
-`reset(steps)` receives the scenario about to run, so a fixture can prepare data the steps mention. An exploratory walk passes only its setup steps, because the rest are chosen as it goes. Do not rely on `reset` to prepare values that exploration generates. Set `resolve(action)` to swap in a value that only exists at run time, such as a one-time code. The browser receives the resolved action. Traces, reports and `after` rules keep the scripted one, so a replay resolves a fresh value.
+You don't need to add waits. Actions wait for their target to be ready, and expectations wait for their condition to hold. Each run starts with a fresh page and no cookies or stored data.
 
-```ts
-let ui = browser({
-    driver: webview(),
-    url: "http://127.0.0.1:3000/sign-in",
-    reset: steps => server.restore(steps),
-    resolve: action => action.kind == "fill" && action.value == "current code" ? { ...action, value: server.currentCode() } : action
-});
-```
+The three built-in rules are a good default. Without them, console errors, failed requests and uncaught exceptions are ignored.
 
-Use the runner's own `test` function. Adjust its timeout to cover browser startup, all cases, shrinking and, with a report, one replay of the failing steps. A test that times out during the replay loses its failure message. Every attempt calls the optional `reset()` hook and opens the page afresh, with cookies, origin storage, session storage, `window.name` and tab history cleared. Runs that follow each other share a browser tab, because opening a new one is slow. The tab moves to a blank page as soon as a run ends, and is replaced if it does not leave within a second. An idle tab closes after half a second. Overlapping sessions use separate Chrome processes to isolate cookies and storage. Limit test concurrency to fit the available memory and CPU. The Chrome driver requests same-origin network restrictions through CDP. Use isolated test environments even with exclusions enabled.
+### Find elements
 
-## What gets checked
+Find elements the way a user would, by their role, label or text:
 
-- Use `button`, `link`, `dialog`, `field` (label), `text`, `testId`, `role("tab", { name: "Profile", selected: true })` and `within(scope, target)`. DOM Testing Library resolves selectors afresh. Actions require a unique visible target.
-- Use `click`, `fill`, `press(target, "Enter")`, `select(target, value)` and `expectState(condition)`. Select changes the DOM value and dispatches input and change events.
-- Conditions include `visible`, `hidden`, `enabled` and `disabled`. For inputs and textareas, `readOnly(target)` and `editable(target)` check whether `fill` would be accepted. `hasValue(target, value)` compares the current value of an input, textarea or select and needs a single visible match. In a property, the value can be a function called at each check, such as `hasValue(field("Email"), () => server.submittedEmail())`. Steps need a string so they can be replayed. Field values are only read for targets named in `hasValue`.
-- Properties also accept synchronous predicates such as `always(state => state.url.startsWith(origin))`. State exposes URL, body text and observation time in milliseconds. A predicate's second argument lists the steps started so far, for checks that depend on generated input.
-- `always(p)` and `never(p)` check every sampled state. `when(p, q)` requires q in each sample where p holds. `when(p, requirement)` starts `next`, `eventually` or `until` each time p becomes true, such as `when(state => state.url.endsWith("/profile"), eventually(visible(text("Personal details"))).within(500))`. `after(action, requirement)` starts an independent check for every matching action. Matching uses the resolved element and, for input actions, the exact value.
-- An `always` callback can return `{ failure: "Expected $18. The ticket shows $24." }` instead of `false` to explain the mismatch. The report highlights the failed step and check. The trace stores the check name and explanation in `violation.property` and `violation.detail`.
-- `settled(check)` runs at each expectation, before each exploratory action and at the end of a run, whenever the page has changed since it last passed. A check that fails while the page is still changing runs again, and fails the run only once the page is quiet. The check can be async and receives the current state, a `page` and the steps so far. `page.read(callback, argument)` runs a standalone function in the page and returns its JSON result, such as `page.read(async path => (await fetch(path)).status, "/api/session")`. The function cannot capture local variables. Make one read at a time, not several in `Promise.all`. Return `false` or `{ failure }` to fail. A thrown error fails the property with its message. Settled checks cannot see states that come and go between those points, so add an expectation where one should run. Requests a check makes are real: they reach the server and count toward request rules and settling.
-- `next(p)` checks the next observation (3 second deadline). `eventually(p).within(ms)` requires a matching observation by the deadline. `until(p, end).within(ms)` requires p at every observation before end and requires end by the deadline. Outstanding checks continue after the last action.
-- Observation starts on the first read after navigation. DOM mutations and animation frames capture changes to text, URL and watched conditions. Each action also produces a post-action sample. States that appear and disappear between samples can be missed.
-- Diagnostics are opt-in. They are judged at the same points as `settled` checks, so one can be reported a few steps after the action that caused it. The report lists it under the step that was in progress when it arrived. If a step fails first, a diagnostic still waiting is reported in place of that failure. `noFailedRequests` catches HTTP 400+ responses and non-canceled transport failures. Replace it with `requestsExcept(event => event.status == 401)` to allow expected responses. The callback's second argument is the current state, for errors the screen should explain: `requestsExcept((event, state) => event.status == 400 && state.text.includes("That code is incorrect"))`. Both have the same name. `noConsoleErrors` checks console.error and `noPageErrors` checks uncaught exceptions.
-
-## Keep runs fast
-
-Bushwack does not pause between steps. Each step finishes as soon as there is evidence that it is done.
-
-- An action waits up to 3 seconds for a target that is visible, enabled, editable (for `fill`), not covered and not being moved by a CSS or Web Animations animation. It then acts and moves on. Endless animations are ignored.
-- An expectation finishes the moment it holds, if it was false at some point since the last action. That proves the action's result arrived. Expectations after it, up to the next action, also finish at once.
-- An expectation that already held proves nothing. Bushwack waits for 40 ms without changes or pending fetch/XHR instead. The same applies to a `hidden` target that was never shown. The report marks these steps **Waited**, and `waitedForQuiet` is set on their frames in the trace.
-- A run ends with one quiet wait to catch late errors. An exploratory walk waits for one unchanged frame and pending requests before each action.
-
-So expect something the action changes:
-
-```ts
-// The locked Email field was already visible, so this has to wait for quiet.
-[click(button("Use a different email")), expectVisible(email)]
-
-// This only becomes true once the switch has happened.
-[click(button("Use a different email")), expectState(editable(email))]
-```
-
-Add an expectation between two actions if the second could also find its target on the previous screen. Set `timeoutMs` to change the 4 second limit on expectations and settling.
-
-## Explore and replay
-
-`await ui.explore()` tries up to 20 actions. It prefers untried controls for each URL and set of available controls. It skips ambiguous targets, disabled controls, file inputs, downloads and external links. It locates each control by its label, then its role and name, then its accessible name. Setup actions run before discovery and survive shrinking. Custom input generators apply to editable fields. Use a seed to repeat random choices. Page timing can still change the available actions.
-
-## Reports
-
-Share an `htmlReport` across tests and save it once in the test runner's teardown hook. Each call records a named scenario, including all attempts, checks and diagnostics. The first failed scenario opens automatically. Use **Replay steps** to copy the selected attempt or download its steps as JSON.
-
-Screenshots follow the `capture` setting. It only applies when `report` is set.
-
-| `capture` | Screenshots |
+| Locator | Finds |
 | --- | --- |
-| `"failure"` (default) | None while a scenario passes. A failing attempt records the screen where it stopped. Bushwack then replays the final failing steps once and records every step |
-| `"always"` | Every step of every attempt, including attempts made while reducing a failure |
-| `"never"` | None, and no replay |
+| `button("Save")`, `link("Help")`, `dialog("Settings")` | A role with an accessible name |
+| `role("tab", { name: "Profile", selected: true })` | Any role, optionally with a state |
+| `field("Email")` | A form field by its label |
+| `text("Saved")` | An element by its text |
+| `testId("total")` | An element by its `data-testid` |
+| `within(dialog("Settings"), button("Save"))` | A match inside another element |
 
-Before each picture, Bushwack waits up to 250 ms for changes, requests and animations to finish. A request that takes longer is pictured while it loads. The screen where an attempt failed is captured immediately. Runs without screenshots never wait for this.
+An action needs exactly one visible match. Use `within` when there are several.
 
-The default keeps passing runs fast. In CI, upload the report file as a build artifact for failed builds. The report opens on **Replay with screenshots**. If the replay passes or fails differently, the report opens on the original failure instead and says the replay did not reproduce it. Such a failure may depend on timing.
+### Act and expect
+
+| Step | Does |
+| --- | --- |
+| `click(target)` | Clicks |
+| `fill(target, value)` | Replaces a field's value |
+| `press(target, "Enter")` | Presses a key |
+| `select(target, value)` | Chooses an option by its value |
+| `expectVisible(target)` | Waits for the target to be visible |
+| `expectState(condition)` | Waits for any condition to hold |
+
+The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
+
+## Write rules
+
+A rule has a name and something that must be true. Add it to `rules` and it applies to everything that `ui` runs:
+
+```ts
+let progress = visible(role("progressbar", { name: "Booking" }));
+let book = button("Book ferry");
+
+let rules = [
+    rule("Booking shows progress", after(click(book), eventually(progress).within(500))),
+    rule("Can't book twice", when(progress, disabled(book)))
+];
+```
+
+| Form | Meaning |
+| --- | --- |
+| `always(p)` | `p` holds at every moment observed |
+| `never(p)` | `p` never holds |
+| `when(p, q)` | `q` holds whenever `p` does |
+| `when(p, requirement)` | Each time `p` becomes true, the requirement must be met |
+| `after(action, requirement)` | Each time the action happens, the requirement must be met |
+| `settled(check)` | The check passes once the page has finished updating |
+
+A requirement describes what happens next:
+
+| Requirement | Meaning |
+| --- | --- |
+| `eventually(p).within(ms)` | `p` holds at some point before the deadline |
+| `until(p, end).within(ms)` | `p` holds until `end` does, which must be before the deadline |
+| `next(p)` | `p` holds the next time the page is observed |
+
+`p` and `q` can be a condition, or a function of the page's current `url` and `text`. In `always`, return `{ failure: "..." }` instead of `false` to explain what went wrong. The function's second argument lists the steps so far, which helps when the right answer depends on generated input.
+
+Good rules to start with:
+
+- Totals, counts and summaries agree with each other.
+- Submit buttons are disabled while a request is in progress.
+- Private content never appears while signed out.
+- Every save leads to a success or an error message.
+
+### Check behind the UI
+
+Use `settled` for checks that need to call your server or look inside the page. The check can be async:
+
+```ts
+let sessionIsValid = rule("The session stays valid", settled(async (state, page) => {
+    let status = await page.read(async path => (await fetch(path)).status, "/api/session");
+    return status == 200 || { failure: `The session returned ${status}.` };
+}));
+```
+
+The function passed to `page.read` runs in the browser, so it can't use variables from your test. Pass what it needs as the second argument. Make one `page.read` call at a time.
+
+### Allow expected errors
+
+`noFailedRequests` fails on any network error or response of 400 and above. If your scenario causes some on purpose, use `requestsExcept` instead and say which:
+
+```ts
+requestsExcept((event, state) => event.status == 401 && state.text.includes("Incorrect password"))
+```
+
+## Generate inputs
+
+Pass `run` a fast-check generator instead of a list, and it tries many versions of the scenario:
+
+```ts
+let passengerName = fc.string({ minLength: 1, maxLength: 50 }).filter(value => value.trim() != "");
+
+test("Book under any name", async () => {
+    await ui.run(passengerName.map(value => [
+        fill(field("Lead passenger"), value),
+        click(button("Book ferry")),
+        expectVisible(text("Booking confirmed"))
+    ]), { runs: 20 });
+}, 60_000);
+```
+
+You can generate the steps as well as the values, as the first example does. The default is 10 runs. [fast-check's documentation](https://fast-check.dev/docs/core-blocks/arbitraries/) covers the generators it offers.
+
+## Explore without a script
+
+`explore` finds the controls on the page and uses them, preferring ones it hasn't tried. Your rules decide what counts as a bug, so you don't have to predict where it will go:
+
+```ts
+test("Explore booking", async () => {
+    await ui.explore({
+        setup: [click(button("2:00 pm"))],
+        inputs: [[field("Lead passenger"), fc.constantFrom("Sam Lee", "Jo Chen")]],
+        exclude: [button("Book ferry")],
+        steps: 12,
+        runs: 3
+    });
+}, 60_000);
+```
+
+| Option | Purpose |
+| --- | --- |
+| `setup` | Steps that reach the starting point, such as signing in |
+| `inputs` | Generators for fields that need realistic values |
+| `exclude` | Controls to leave alone |
+| `steps` | The most actions to take in each run (20 by default) |
+| `runs` | How many separate walks to take (1 by default) |
+| `seed` | Repeats the same random choices |
+
+Exploration skips external links, downloads and file inputs. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
+
+## When a test fails
+
+The error names the broken rule, lists the steps and ends with a line you can paste into a test:
+
+```ts
+await ui.replay([{"kind":"click","target":{"by":"role","value":"button","options":{"name":"Add child"}}}]);
+```
+
+Fix the bug, run the replay to confirm, and keep it as a regression test if you like.
+
+Bushwack removes steps while the same failure still happens, so what you see is usually much shorter than what it first ran. It isn't always the shortest possible version.
+
+### Get a report
+
+An HTML report shows each step with its screenshot, and the checks and errors at that point. Share one report across the tests in a file:
 
 ```ts
 import { afterAll } from "bun:test";
 import { browser, htmlReport } from "bushwack";
 import { webview } from "bushwack/bun";
 
-let report = htmlReport(".output/account.html", "Account");
+let report = htmlReport(".output/booking.html", "Booking");
 afterAll(() => report.save());
 
-function account(name: string) {
+function booking(scenario: string) {
     return browser({
         driver: webview(),
-        url: "http://127.0.0.1:3000/profile",
-        report: report.scenario(name)
+        url: "http://127.0.0.1:3000",
+        report: report.scenario(scenario)
     });
 }
 ```
 
-Use one collector per process and a distinct path for each collector. See the [ferry scenarios](examples/ferry/scenarios.ts) for a complete example. Reports and traces include raw inputs. Keep them private.
+By default, passing tests take no screenshots, so reports cost little in CI. When a test fails, Bushwack replays the failing steps once to take them. Upload the file as a build artifact to look at failures later.
 
-For a single run, set `report: ".output/profile.html"` on the browser config. Each call replaces the report. On failure, the last failing steps are also saved as `profile.html.json`.
+Set `capture: "always"` to see every step of passing tests too, or `"never"` for no screenshots. Give each report its own path.
+
+Failure messages and reports contain the values that were typed, including passwords. Keep them private.
+
+## Test an app with a server
+
+Every run should start from the same data. Use `reset` to restore it. It receives the steps about to run, so you can create the records they need. Use `resolve` for values that only exist while the test runs, such as a one-time code:
 
 ```ts
-import { readFile } from "node:fs/promises";
-
-let steps = JSON.parse(await readFile(".output/profile.html.json", "utf8"));
-await ui.replay(steps);
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000/sign-in",
+    reset: steps => server.restore(steps),
+    resolve: action => action.kind == "fill" && action.value == "current code"
+        ? { ...action, value: server.currentCode() }
+        : action
+});
 ```
 
-Successful calls return `{ seed, runs }`. Inspect each trace's `untriggered` list for rules that never fired. A thrown `Failure` includes `result` and `trace`. Its message ends with a one-line `await ui.replay([...]);` call holding the exact failing steps, so a failure can be reproduced from the test log alone. The message includes raw input values. Keep logs private. Use `regression(error.trace)` for a pasteable scripted example. Generated cases shrink through fast-check. Exploration removes concrete steps in reverse order while preserving the failure. Neither guarantees a globally minimal example.
+The scenario fills in `"current code"` and the browser gets the real one. Replays get a new code each time. When exploring, `reset` receives only the `setup` steps.
+
+Don't run tests that share server data at the same time.
+
+### Allow other origins
+
+A page under test can only fetch from its own origin, so tests don't depend on other services or send them test data. If your app needs fonts, an API or a sign-in page from somewhere else, list the origins:
+
+```ts
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000",
+    allowedOrigins: ["https://fonts.googleapis.com", "https://fonts.gstatic.com"]
+});
+```
+
+Bushwack clears what these origins store in the browser before each run, just as it does for your app. With `noFailedRequests` in your rules, a blocked request fails the test and the message names its URL.
+
+Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclude` to keep exploration away from controls that open them.
+
+## Keep tests fast and reliable
+
+**Expect something the action changes.** An expectation that becomes true after an action finishes immediately. One that was already true can't show that anything happened, so Bushwack has to wait for the page to go quiet. The report marks those steps **Waited**.
+
+```ts
+// The Email field was visible all along, so this waits.
+[click(button("Use a different email")), expectVisible(field("Email"))]
+
+// The field unlocks because of the click, so this doesn't.
+[click(button("Use a different email")), expectState(editable(field("Email")))]
+```
+
+**Put an expectation between screens.** If two screens both have a Continue button, expect something on the second screen before clicking again. Otherwise the second click could land on the first screen.
+
+**Allow enough time.** Set your runner's timeout to cover every run, plus the extra attempts made after a failure. Expectations wait up to 4 seconds. Change that with `timeoutMs`.
+
+**Check that your rules apply.** A `when` or `after` rule passes if its trigger never happens. `run` and `explore` return `{ seed, runs }`, and each run's `untriggered` lists the rules that never applied.
+
+## Good to know
+
+- Text that appears and disappears very quickly can be missed.
+- A seed repeats the generated choices, but page timing can still change what exploration finds. Use the replay line to repeat a failure.
+- Tests running at the same time each get their own Chrome. Limit how many run at once if your machine struggles.
+
+## Work on Bushwack
+
+Run `bun install` once.
+
+| Command | Purpose |
+| --- | --- |
+| `bun check` | Typecheck the library, tests and examples |
+| `bun run test` | Run all the tests under Bun |
+| `bun test tests/runner.test.ts` | Run only the tests that don't need a browser |
+| `bun run test:node` | Test under Node with Vitest |
+| `bun run test:package` | Test the packed library from a temporary project |
+| `bun test:example:verify` | Test the [ferry example](examples/ferry/scenarios.ts) |

@@ -8,7 +8,7 @@ try {
     await checkChildFares();
     console.log("All generated fares passed.");
 } catch (error) {
-    if (!(error instanceof Failure) || error.trace.violation?.property != correctFare.name)
+    if (!(error instanceof Failure) || error.trace.violation?.rule != correctFare.name)
         throw error;
 
     console.error("\nFAIL  " + correctFare.name + " (intentional demo failure)");
@@ -19,7 +19,7 @@ try {
 
     console.log("\nReplaying the failure before and after the fix…");
     await replayBug(error.trace).catch((cause: unknown) => {
-        if (!(cause instanceof Failure) || cause.trace.violation?.property != correctFare.name)
+        if (!(cause instanceof Failure) || cause.trace.violation?.rule != correctFare.name)
             throw cause;
     });
     await replayFix(error.trace);

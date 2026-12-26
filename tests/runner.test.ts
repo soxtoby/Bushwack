@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
     type Action, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, eventually, expectState, expectVisible, Failure,
-    hidden, noFailedRequests, property, requestsExcept, type Result, settled, text
+    hidden, noFailedRequests, requestsExcept, type Result, rule, settled, text
 } from "bushwack";
 
 let go = click(button("Go"));
@@ -115,7 +115,7 @@ describe("failed requests", () => {
                 setTimeout(() => page.text = "Too many incorrect codes", 20);
             }
         });
-        let sut = browser({ driver, url: "http://app.test/", properties: [explainedByScreen] });
+        let sut = browser({ driver, url: "http://app.test/", rules: [explainedByScreen] });
 
         let result = await sut.run([go]);
 
@@ -124,7 +124,7 @@ describe("failed requests", () => {
 
     test("fail the run if the page goes quiet without explaining them", async () => {
         let driver = fakeDriver({ act: page => page.diagnostics.push(refused) });
-        let sut = browser({ driver, url: "http://app.test/", properties: [explainedByScreen] });
+        let sut = browser({ driver, url: "http://app.test/", rules: [explainedByScreen] });
 
         let failure = await capture(sut.run([go, expectVisible(text("Start")), go]));
 
@@ -134,15 +134,15 @@ describe("failed requests", () => {
 
     test("are reported ahead of a page that never settles", async () => {
         let driver = fakeDriver({ opening: { diagnostics: [refused], pending: true } });
-        let sut = browser({ driver, url: "http://app.test/", properties: [noFailedRequests], timeoutMs: 100 });
+        let sut = browser({ driver, url: "http://app.test/", rules: [noFailedRequests], timeoutMs: 100 });
 
         await expect(sut.run([go])).rejects.toThrow("No failed requests — 400");
     });
 
     test("are reported ahead of a rule that fails while they wait to be judged", async () => {
         let driver = fakeDriver({ opening: { diagnostics: [refused], pending: true } });
-        let loads = property("Page loads", eventually(state => state.text == "Loaded").within(50));
-        let sut = browser({ driver, url: "http://app.test/", properties: [noFailedRequests, loads] });
+        let loads = rule("Page loads", eventually(state => state.text == "Loaded").within(50));
+        let sut = browser({ driver, url: "http://app.test/", rules: [noFailedRequests, loads] });
 
         await expect(sut.run([go])).rejects.toThrow("No failed requests — 400");
     });
@@ -154,7 +154,7 @@ describe("failed requests", () => {
                 return [{ target: button("Go"), matches: [], type: "click" }];
             }
         });
-        let sut = browser({ driver, url: "http://app.test/", properties: [noFailedRequests] });
+        let sut = browser({ driver, url: "http://app.test/", rules: [noFailedRequests] });
 
         let failure = await capture(sut.explore({ steps: 1 }));
 
@@ -168,11 +168,11 @@ describe("settled", () => {
         let driver = fakeDriver({
             act: page => page.text = "Saved"
         });
-        let reads = property("Reads the page", settled(async (state, page) => {
+        let reads = rule("Reads the page", settled(async (state, page) => {
             screens.push(state.text);
             return await page.read(async ({ first, second }) => first + second, { first: 40, second: 2 }) == 42;
         }));
-        let sut = browser({ driver, url: "http://app.test/", properties: [reads] });
+        let sut = browser({ driver, url: "http://app.test/", rules: [reads] });
 
         let result = await sut.run([expectVisible(text("Start")), go, expectVisible(text("Saved"))]);
 
@@ -187,8 +187,8 @@ describe("settled", () => {
                 setTimeout(() => page.text = "Saved for Ada", 20);
             }
         });
-        let namesUser = property("Names the user", settled(state => state.text == "Saved for Ada"));
-        let sut = browser({ driver, url: "http://app.test/", properties: [namesUser] });
+        let namesUser = rule("Names the user", settled(state => state.text == "Saved for Ada"));
+        let sut = browser({ driver, url: "http://app.test/", rules: [namesUser] });
 
         let result = await sut.run([go, expectVisible(text("Saved"))]);
 
@@ -196,17 +196,17 @@ describe("settled", () => {
     });
 
     test("fails with the explanation the check returns", async () => {
-        let verified = property("Home requires a verified session", settled(() => ({ failure: "The session is not verified." })));
-        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", properties: [verified] });
+        let verified = rule("Home requires a verified session", settled(() => ({ failure: "The session is not verified." })));
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", rules: [verified] });
 
         let failure = await capture(sut.run([go]));
 
-        expect(failure.trace.violation).toEqual({ property: verified.name, detail: "The session is not verified." });
+        expect(failure.trace.violation).toEqual({ rule: verified.name, detail: "The session is not verified." });
     });
 
-    test("names the property if the check throws", async () => {
-        let verified = property("Home requires a verified session", settled(() => { throw new Error("Expected true"); }));
-        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", properties: [verified] });
+    test("names the rule if the check throws", async () => {
+        let verified = rule("Home requires a verified session", settled(() => { throw new Error("Expected true"); }));
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", rules: [verified] });
 
         await expect(sut.run([go])).rejects.toThrow("Home requires a verified session — Expected true");
     });

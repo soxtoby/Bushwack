@@ -18,7 +18,7 @@ export interface Trace {
     hits: Record<string, number>;
     untriggered: string[];
     failure?: string;
-    violation?: { property: string; detail: string };
+    violation?: { rule: string; detail: string };
     shrinking: boolean;
     replayedRunIndex?: number | undefined;
 }
@@ -143,7 +143,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
 <aside>
   <details id="scenarioPanel" open><summary>Scenarios <span id="count"></span></summary><nav aria-label="Scenarios" id="scenarios"></nav></details>
   <details id="stepPanel" open><summary>Steps <span id="stepCount"></span></summary><nav aria-label="Steps" id="steps"></nav></details>
-  <details id="properties" open><summary>Checks</summary><ul id="checks"></ul></details>
+  <details id="rules" open><summary>Rules</summary><ul id="checks"></ul></details>
 </aside>
 <article id="viewer">
   <div class="heading"><h1 id="scenario"></h1><span id="seed"></span></div>
@@ -250,12 +250,12 @@ function showAttempt(scenario,index){
   get("failure").hidden = !run.failure;
   if(run.failure){
     let step = "Step " + run.frames.length + " · " + run.frames.at(-1).label;
-    get("context").textContent = run.violation ? "Check failed at " + step + " — " + run.violation.property : step + " failed";
+    get("context").textContent = run.violation ? "Check failed at " + step + " — " + run.violation.rule : step + " failed";
     get("detail").textContent = run.violation?.detail || run.failure;
     get("unconfirmed").hidden = run.replayedRunIndex != null || index != scenario.failureIndex || !scenario.runs.some(other => other.replayedRunIndex != null);
   }
   let checks = Object.keys(run.hits).map(name => {
-    if(name === run.violation?.property) return outcome("li",name,true);
+    if(name === run.violation?.rule) return outcome("li",name,true);
     if(run.untriggered.includes(name)) return row("li","–",name,"muted","Untriggered");
     if(run.failure){
       let item = row("li","–",name,"muted");
@@ -264,7 +264,7 @@ function showAttempt(scenario,index){
     }
     return outcome("li",name,false);
   });
-  get("properties").hidden = !checks.length;
+  get("rules").hidden = !checks.length;
   get("checks").replaceChildren(...checks);
   let json = JSON.stringify(run.steps,null,2);
   get("code").textContent = "await ui.run(" + json + ");";

@@ -1,15 +1,15 @@
-import type { Action, Condition, Diagnostic, Locator, Page, Predicate, Property, Requirement, State, Step, Verdict } from "./api.js";
+import type { Action, Condition, Diagnostic, Locator, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Watch } from "./driver.js";
 
 export class Violation extends Error {
-    constructor(readonly property: string, readonly detail: string, readonly reason = detail) {
-        super(property + " — " + detail);
+    constructor(readonly rule: string, readonly detail: string, readonly reason = detail) {
+        super(rule + " — " + detail);
     }
 }
 
 interface Obligation {
-    property: string;
-    rule: Requirement;
+    rule: string;
+    requirement: Requirement;
     startMs: number;
     deadlineMs: number;
     skipped?: Observation;
@@ -26,10 +26,10 @@ export class Monitor {
     private changed: Set<Condition>;
     private lastActionMs = 0;
 
-    constructor(private readonly properties: readonly Property[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
+    constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         this.watch.locators = [...locators];
-        for (let { name: propertyName, formula } of properties) {
-            this.hits[propertyName] = 0;
+        for (let { name: ruleName, formula } of rules) {
+            this.hits[ruleName] = 0;
             if (formula.kind == "after") {
                 this.watch.locators.push(formula.action.target);
                 this.registerRequirement(formula.then);
@@ -57,19 +57,19 @@ export class Monitor {
     }
 
     get untriggered() {
-        return this.properties.flatMap(({ name: propertyName, formula }) =>
-            (formula.kind == "after" || formula.kind == "when") && !this.hits[propertyName] ? [propertyName] : []);
+        return this.rules.flatMap(({ name: ruleName, formula }) =>
+            (formula.kind == "after" || formula.kind == "when") && !this.hits[ruleName] ? [ruleName] : []);
     }
 
     action(action: Action, trigger: { matches: number[]; timeMs: number }) {
         this.lastActionMs = trigger.timeMs;
         this.changed.clear();
         this.noteFalseExpectations();
-        for (let { name: propertyName, formula } of this.properties) {
+        for (let { name: ruleName, formula } of this.rules) {
             if (formula.kind == "after" && formula.action.kind == action.kind
                 && trigger.matches.includes(this.watch.locators.indexOf(formula.action.target))
                 && (formula.action.kind == "click" || action.kind != "click" && formula.action.value == action.value))
-                this.start(propertyName, formula.then, trigger.timeMs);
+                this.start(ruleName, formula.then, trigger.timeMs);
         }
     }
 
@@ -81,18 +81,18 @@ export class Monitor {
             if (state.timeMs <= this.lastActionMs)
                 this.changed.clear();
             this.noteFalseExpectations();
-            for (let { name: propertyName, formula } of this.properties) {
+            for (let { name: ruleName, formula } of this.rules) {
                 if (formula.kind == "always" || formula.kind == "never") {
-                    this.hit(propertyName);
+                    this.hit(ruleName);
                     let result = this.test(formula.condition);
                     if (typeof result == "object" || result != (formula.kind == "always")) {
                         let detail = formula.kind == "always" ? "The required condition was false." : "A forbidden condition was true.";
-                        throw new Violation(propertyName, explain(result, detail), formula.kind);
+                        throw new Violation(ruleName, explain(result, detail), formula.kind);
                     }
                 } else if (formula.kind == "when") {
-                    this.checkWhen(propertyName, formula.condition, formula.then, state);
+                    this.checkWhen(ruleName, formula.condition, formula.then, state);
                 } else if (initial && isRequirement(formula)) {
-                    this.start(propertyName, formula, state.timeMs, state);
+                    this.start(ruleName, formula, state.timeMs, state);
                 }
             }
             this.pending = this.pending.filter(item => this.outstanding(item, state));
@@ -104,18 +104,18 @@ export class Monitor {
         let state: State = this.latest ?? { url: "", text: "", timeMs: 0 };
         while (this.diagnostics.length) {
             let event = this.diagnostics[0]!;
-            for (let { name: propertyName, formula } of this.properties) {
+            for (let { name: ruleName, formula } of this.rules) {
                 if (formula.kind == "diagnostic" && !formula.accepts(event, state))
-                    throw new Violation(propertyName, event.message);
+                    throw new Violation(ruleName, event.message);
             }
             this.diagnostics.shift();
         }
     }
 
     async checkSettled(page: Page) {
-        for (let { name: propertyName, formula } of this.properties) {
+        for (let { name: ruleName, formula } of this.rules) {
             if (formula.kind == "settled" && this.latest) {
-                this.hit(propertyName);
+                this.hit(ruleName);
                 let verdict: Verdict;
                 try {
                     verdict = await formula.check(this.latest, page, this.performed);
@@ -124,7 +124,7 @@ export class Monitor {
                 }
 
                 if (typeof verdict == "object" || !verdict)
-                    throw new Violation(propertyName, explain(verdict, "The check failed once the page had settled."), "settled");
+                    throw new Violation(ruleName, explain(verdict, "The check failed once the page had settled."), "settled");
             }
         }
     }
@@ -160,30 +160,30 @@ export class Monitor {
         }
     }
 
-    private checkWhen(property: string, condition: Predicate, then: Predicate | Requirement, state: Observation) {
+    private checkWhen(rule: string, condition: Predicate, then: Predicate | Requirement, state: Observation) {
         let holds = !!this.test(condition);
         if (!isRequirement(then)) {
             if (holds) {
-                this.hit(property);
+                this.hit(rule);
                 if (!this.test(then))
-                    throw new Violation(property, "The trigger matched, but the required condition was false.", "when");
+                    throw new Violation(rule, "The trigger matched, but the required condition was false.", "when");
             }
         } else {
-            let becameTrue = holds && !this.holding.has(property);
+            let becameTrue = holds && !this.holding.has(rule);
             if (becameTrue)
-                this.start(property, then, state.timeMs, state);
+                this.start(rule, then, state.timeMs, state);
 
             if (holds)
-                this.holding.add(property);
+                this.holding.add(rule);
             else
-                this.holding.delete(property);
+                this.holding.delete(rule);
         }
     }
 
-    private registerRequirement(rule: Requirement) {
-        this.register(rule.condition);
-        if (rule.kind == "until")
-            this.register(rule.end);
+    private registerRequirement(requirement: Requirement) {
+        this.register(requirement.condition);
+        if (requirement.kind == "until")
+            this.register(requirement.end);
     }
 
     private register(predicate: Predicate<unknown>) {
@@ -191,15 +191,15 @@ export class Monitor {
             this.watch.conditions.push(predicate);
     }
 
-    private hit(property: string) {
-        this.hits[property] = (this.hits[property] ?? 0) + 1;
+    private hit(rule: string) {
+        this.hits[rule] = (this.hits[rule] ?? 0) + 1;
     }
 
-    private start(property: string, rule: Requirement, startMs: number, trigger?: Observation) {
-        this.hit(property);
-        let timeoutMs = rule.kind == "next" ? 3000 : rule.timeoutMs;
-        let skipped = rule.kind == "next" ? trigger : undefined;
-        this.pending.push({ property, rule, startMs, deadlineMs: startMs + timeoutMs, skipped });
+    private start(rule: string, requirement: Requirement, startMs: number, trigger?: Observation) {
+        this.hit(rule);
+        let timeoutMs = requirement.kind == "next" ? 3000 : requirement.timeoutMs;
+        let skipped = requirement.kind == "next" ? trigger : undefined;
+        this.pending.push({ rule, requirement, startMs, deadlineMs: startMs + timeoutMs, skipped });
     }
 
     private outstanding(item: Obligation, state: Observation) {
@@ -207,20 +207,20 @@ export class Monitor {
             return true;
 
         this.checkDeadline(item, state.timeMs);
-        let { rule, property } = item;
-        if (rule.kind == "until" && this.test(rule.end))
+        let { requirement, rule } = item;
+        if (requirement.kind == "until" && this.test(requirement.end))
             return false;
 
-        let satisfied = this.test(rule.condition);
-        if (rule.kind != "eventually" && !satisfied)
-            throw new Violation(property, rule.kind == "next" ? "The condition was false at the next observation." : "The condition stopped holding before the end condition was met.", rule.kind);
+        let satisfied = this.test(requirement.condition);
+        if (requirement.kind != "eventually" && !satisfied)
+            throw new Violation(rule, requirement.kind == "next" ? "The condition was false at the next observation." : "The condition stopped holding before the end condition was met.", requirement.kind);
 
-        return rule.kind == "until" || !satisfied;
+        return requirement.kind == "until" || !satisfied;
     }
 
     private checkDeadline(item: Obligation, timeMs: number) {
         if (timeMs > item.deadlineMs)
-            throw new Violation(item.property, item.rule.kind + " timed out after " + (item.deadlineMs - item.startMs) + " ms");
+            throw new Violation(item.rule, item.requirement.kind + " timed out after " + (item.deadlineMs - item.startMs) + " ms");
     }
 }
 
@@ -228,6 +228,6 @@ function explain(verdict: Verdict, detail: string) {
     return typeof verdict == "object" ? verdict.failure : detail;
 }
 
-function isRequirement(value: Predicate | Requirement | Property["formula"]): value is Requirement {
+function isRequirement(value: Predicate | Requirement | Rule["formula"]): value is Requirement {
     return typeof value == "object" && ["next", "eventually", "until"].includes(value.kind);
 }

@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Expectation, Locator, Page, Property, Step } from "./api.js";
+import type { Action, Expectation, Locator, Page, Rule, Step } from "./api.js";
 import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
@@ -16,7 +16,9 @@ export interface Config {
     url: string;
     reset?: (steps: readonly Step[]) => void | Promise<void>;
     resolve?: (action: Action) => Action | Promise<Action>;
-    properties?: readonly Property[];
+    rules?: readonly Rule[];
+    /** Origins the app may request things from, besides its own. */
+    allowedOrigins?: readonly string[];
     report?: string | Report;
     capture?: "failure" | "always" | "never";
     timeoutMs?: number;
@@ -31,7 +33,7 @@ export function browser(config: Config) {
     if (config.timeoutMs != null && (!Number.isFinite(config.timeoutMs) || config.timeoutMs <= 0))
         throw new RangeError("Expected a positive finite timeout in milliseconds");
 
-    config = { ...config, properties: collectProperties(config.properties) };
+    config = { ...config, rules: collectRules(config.rules), allowedOrigins: config.allowedOrigins?.map(toOrigin) };
 
     return {
         run(scenario: Scenario | fc.Arbitrary<Scenario>, options: Options = {}) {
@@ -77,20 +79,28 @@ export function browser(config: Config) {
     };
 }
 
-function collectProperties(properties: readonly Property[] = []) {
-    if (!Array.isArray(properties))
-        throw new TypeError("Expected an array of named properties");
+function collectRules(rules: readonly Rule[] = []) {
+    if (!Array.isArray(rules))
+        throw new TypeError("Expected an array of named rules");
 
     let names = new Set<string>();
-    for (let check of properties) {
+    for (let check of rules) {
         if (typeof check?.name != "string" || !check.name.trim() || !check.formula)
-            throw new TypeError("Each property needs a non-empty name and a formula");
+            throw new TypeError("Each rule needs a non-empty name and a formula");
         if (names.has(check.name))
-            throw new Error("Duplicate property name " + JSON.stringify(check.name));
+            throw new Error("Duplicate rule name " + JSON.stringify(check.name));
 
         names.add(check.name);
     }
-    return [...properties];
+    return [...rules];
+}
+
+function toOrigin(address: string) {
+    let { protocol, hostname, origin } = new URL(address);
+    if (!["http:", "https:"].includes(protocol) || hostname.includes("*"))
+        throw new TypeError("Expected allowedOrigins to list full HTTP or HTTPS origins, not " + JSON.stringify(address));
+
+    return origin;
 }
 
 type Attempt = (steps: Scenario, shrinking?: boolean, locators?: Locator[], choices?: Choose[]) => Promise<Failure | undefined>;
@@ -123,7 +133,7 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     async function attempt(steps: Scenario, shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
         let performed: Step[] = [];
-        let monitor = new Monitor(config.properties ?? [], steps, locators, performed);
+        let monitor = new Monitor(config.rules ?? [], steps, locators, performed);
         let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
         await config.reset?.(steps);
         let session = await config.driver.connect();
@@ -133,7 +143,7 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
         } catch (error) {
             trace.failure = error instanceof Error ? error.message : String(error);
             if (error instanceof Violation)
-                trace.violation = { property: error.property, detail: error.detail };
+                trace.violation = { rule: error.rule, detail: error.detail };
             let frame = trace.frames.at(-1);
             if (frame && capture != "never")
                 frame.image = await session.screenshot().catch(() => undefined);
@@ -177,7 +187,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     async function open() {
         startFrame();
-        await session.open(config.url, monitor.watch);
+        await session.open(config.url, monitor.watch, config.allowedOrigins ?? []);
         await read();
         await takeScreenshot();
     }
@@ -360,7 +370,7 @@ async function minimize(failure: Failure, prefix: number, attempt: Attempt) {
 
 function sameFailure(original: Failure, candidate: Failure) {
     if (original.cause instanceof Violation && candidate.cause instanceof Violation)
-        return original.cause.property == candidate.cause.property && original.cause.reason == candidate.cause.reason;
+        return original.cause.rule == candidate.cause.rule && original.cause.reason == candidate.cause.reason;
 
     return original.trace.failure == candidate.trace.failure;
 }

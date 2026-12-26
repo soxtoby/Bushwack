@@ -84,13 +84,13 @@ export type Formula = Requirement
     | { kind: "when"; condition: Predicate; then: Predicate | Requirement }
     | { kind: "diagnostic"; accepts: (event: Diagnostic, state: State) => boolean };
 
-export interface Property {
+export interface Rule {
     readonly name: string;
     readonly formula: Formula;
 }
 
-export function property(propertyName: string, formula: Formula): Property {
-    return { name: propertyName, formula };
+export function rule(ruleName: string, formula: Formula): Rule {
+    return { name: ruleName, formula };
 }
 
 export let always = (condition: Predicate<Verdict>): Formula => ({ kind: "always", condition });
@@ -106,12 +106,12 @@ export let until = (condition: Predicate, end: Predicate) => ({
 export let after = (action: Action, then: Requirement): Formula => ({ kind: "after", action, then });
 export let when = (condition: Predicate, then: Predicate | Requirement): Formula => ({ kind: "when", condition, then });
 
-export let noConsoleErrors = property("No console errors", { kind: "diagnostic", accepts: event => event.kind != "console" });
-export let noPageErrors = property("No uncaught page errors", { kind: "diagnostic", accepts: event => event.kind != "exception" });
+export let noConsoleErrors = rule("No console errors", { kind: "diagnostic", accepts: event => event.kind != "console" });
+export let noPageErrors = rule("No uncaught page errors", { kind: "diagnostic", accepts: event => event.kind != "exception" });
 export let noFailedRequests = requestsExcept();
 
-export function requestsExcept(allow: (event: Diagnostic, state: State) => boolean = () => false): Property {
-    return property("No failed requests", {
+export function requestsExcept(allow: (event: Diagnostic, state: State) => boolean = () => false): Rule {
+    return rule("No failed requests", {
         kind: "diagnostic",
         accepts: (event, state) => event.kind != "http" && event.kind != "network" || allow(event, state)
     });
