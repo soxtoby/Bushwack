@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import * as fc from "fast-check";
 import {
-    type Action, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, eventually, expectState, expectVisible, Failure,
-    hidden, noFailedRequests, requestsExcept, type Result, rule, settled, text
+    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, eventually, expectState, expectVisible, Failure,
+    field, fill, hidden, noFailedRequests, press, requestsExcept, type Result, rule, settled, text
 } from "bushwack";
 
 let go = click(button("Go"));
@@ -209,6 +210,56 @@ describe("settled", () => {
         let sut = browser({ driver: fakeDriver(), url: "http://app.test/", rules: [verified] });
 
         await expect(sut.run([go])).rejects.toThrow("Home requires a verified session — Expected true");
+    });
+});
+
+describe("a scenario with generated parts", () => {
+    let input = field("Email");
+    let submit = fc.constantFrom(press(input, "Enter"), go);
+
+    test("chooses for each generator separately in every run", async () => {
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/" });
+
+        let result = await sut.run([fill(input, "ada"), submit, submit], { runs: 40, seed: 1 });
+
+        let choices = new Set(result.runs.map(({ steps }) => steps.map(step => step.kind).join(" ")));
+        expect([...choices].sort()).toEqual(["fill click click", "fill click press", "fill press click", "fill press press"]);
+    });
+
+    test("includes generated groups of steps, and generators within them", async () => {
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/" });
+        let attempts = fc.constant(["one", "two"]).map(values => values.flatMap(value => [fill(input, value), fc.constant(go)]));
+
+        let result = await sut.run([attempts, press(input, "Enter")], { runs: 1 });
+
+        expect(result.runs[0]!.steps).toEqual([fill(input, "one"), go, fill(input, "two"), go, press(input, "Enter")]);
+    });
+
+    test("runs once if nothing in it is generated", async () => {
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/" });
+
+        let result = await sut.run([go], { runs: 5 });
+
+        expect(result.runs).toHaveLength(1);
+    });
+
+    test("reduces a failure to the generated steps that cause it", async () => {
+        let driver = fakeDriver({ act: (page, action) => page.text = action.kind == "click" ? "Broken" : page.text });
+        let sut = browser({ driver, url: "http://app.test/", rules: [rule("Works", always(state => state.text != "Broken"))] });
+        let extras = fc.array(fc.constantFrom(fill(input, "a"), press(input, "Tab")), { maxLength: 4 });
+
+        let failure = await capture(sut.run([extras, submit, extras], { runs: 50, seed: 1 }));
+
+        expect(failure.trace.steps).toEqual([go]);
+    });
+
+    test("varies the setup of each exploratory walk", async () => {
+        let driver = fakeDriver({ discover: () => [{ target: button("Go"), matches: [], type: "button" }] });
+        let sut = browser({ driver, url: "http://app.test/" });
+
+        let result = await sut.explore({ setup: [submit], steps: 1, runs: 12, seed: 1 });
+
+        expect(new Set(result.runs.map(({ steps }) => steps[0]!.kind))).toEqual(new Set(["press", "click"]));
     });
 });
 

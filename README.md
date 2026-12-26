@@ -184,7 +184,21 @@ requestsExcept((event, state) => event.status == 401 && state.text.includes("Inc
 
 ## Generate inputs
 
-Pass `run` a fast-check generator instead of a list, and it tries many versions of the scenario:
+Put a fast-check generator anywhere in the list, and `run` tries many versions of the scenario. This one submits the form with either the Enter key or the button:
+
+```ts
+let passenger = field("Lead passenger");
+
+test("Book with the keyboard or mouse", async () => {
+    await ui.run([
+        fill(passenger, "Sam Lee"),
+        fc.constantFrom(press(passenger, "Enter"), click(button("Book ferry"))),
+        expectVisible(text("Booking confirmed"))
+    ], { runs: 4 });
+}, 30_000);
+```
+
+A generator can also produce a group of steps, with more generators inside it. When several steps share a generated value, generate the whole list:
 
 ```ts
 let passengerName = fc.string({ minLength: 1, maxLength: 50 }).filter(value => value.trim() != "");
@@ -198,7 +212,7 @@ test("Book under any name", async () => {
 }, 60_000);
 ```
 
-You can generate the steps as well as the values, as the first example does. The default is 10 runs. [fast-check's documentation](https://fast-check.dev/docs/core-blocks/arbitraries/) covers the generators it offers.
+The default is 10 runs. If nothing is generated, the scenario runs once. [fast-check's documentation](https://fast-check.dev/docs/core-blocks/arbitraries/) covers the generators it offers.
 
 ## Explore without a script
 
@@ -218,7 +232,7 @@ test("Explore booking", async () => {
 
 | Option | Purpose |
 | --- | --- |
-| `setup` | Steps that reach the starting point, such as signing in |
+| `setup` | Steps that reach the starting point, such as signing in. They can include generators |
 | `inputs` | Generators for fields that need realistic values |
 | `exclude` | Controls to leave alone |
 | `steps` | The most actions to take in each run (20 by default) |

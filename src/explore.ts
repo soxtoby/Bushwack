@@ -1,6 +1,7 @@
 import * as fc from "fast-check";
-import { click, fill, select, type Action, type Locator, type Step } from "./api.js";
+import { click, fill, select, type Action, type Locator } from "./api.js";
 import type { Control } from "./driver.js";
+import type { Scenario } from "./scenario.js";
 
 export interface Options {
     runs?: number;
@@ -8,7 +9,7 @@ export interface Options {
 }
 
 export interface Exploration extends Options {
-    setup?: readonly Step[];
+    setup?: Scenario;
     steps?: number;
     inputs?: readonly [Locator, fc.Arbitrary<string>][];
     exclude?: readonly Locator[];

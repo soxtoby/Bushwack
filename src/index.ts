@@ -5,10 +5,11 @@ import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
+import { chooseSteps, isFixed, type Scenario } from "./scenario.js";
 
 export * from "./api.js";
 export type * from "./driver.js";
-export type { Exploration, Options };
+export type { Exploration, Options, Scenario };
 export { Failure, htmlReport, regression, type Report, type Result, type Trace } from "./report.js";
 
 export interface Config {
@@ -25,7 +26,6 @@ export interface Config {
 }
 
 type Choose = (controls: Control[], url: string) => Action | undefined;
-type Scenario = readonly Step[];
 
 export function browser(config: Config) {
     if (!["http:", "https:"].includes(new URL(config.url).protocol))
@@ -38,12 +38,13 @@ export function browser(config: Config) {
     return {
         run(scenario: Scenario | fc.Arbitrary<Scenario>, options: Options = {}) {
             return suite(config, options, async (attempt, seed) => {
-                if (Array.isArray(scenario))
-                    return attempt(scenario);
+                let steps: Scenario = Array.isArray(scenario) ? scenario : [scenario as fc.Arbitrary<Scenario>];
+                if (isFixed(steps))
+                    return attempt(steps);
 
                 let failure: Failure | undefined;
-                let property = fc.asyncProperty(scenario as fc.Arbitrary<Scenario>, async steps => {
-                    let current = await attempt(steps, !!failure);
+                let property = fc.asyncProperty(chooseSteps(steps), async chosen => {
+                    let current = await attempt(chosen, !!failure);
                     if (current && (!failure || sameFailure(failure, current))) {
                         failure = current;
                         return false;
@@ -63,9 +64,8 @@ export function browser(config: Config) {
         explore(options: Exploration = {}) {
             return suite(config, options, async (attempt, seed) => {
                 let plan = explorer(options);
-                let setup = options.setup ?? [];
-                let walks = await fc.sample(plan.walks, { seed, numRuns: options.runs ?? 1 });
-                for (let walk of walks) {
+                let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
+                for (let [walk, setup] of walks) {
                     let choices = walk.map(input => (controls: Control[], url: string) => plan.choose(controls, url, input));
                     let failure = await attempt(setup, false, plan.locators, choices);
                     if (failure)
@@ -73,7 +73,7 @@ export function browser(config: Config) {
                 }
             });
         },
-        replay(trace: Trace | Scenario) {
+        replay(trace: Trace | readonly Step[]) {
             return suite(config, {}, attempt => attempt("steps" in trace ? trace.steps : trace));
         }
     };
@@ -103,7 +103,7 @@ function toOrigin(address: string) {
     return origin;
 }
 
-type Attempt = (steps: Scenario, shrinking?: boolean, locators?: Locator[], choices?: Choose[]) => Promise<Failure | undefined>;
+type Attempt = (steps: readonly Step[], shrinking?: boolean, locators?: Locator[], choices?: Choose[]) => Promise<Failure | undefined>;
 
 async function suite(config: Config, options: Options, run: (attempt: Attempt, seed: number) => Promise<Failure | void>): Promise<Result> {
     if (options.runs != null && (!Number.isSafeInteger(options.runs) || options.runs < 1))
@@ -131,7 +131,7 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     return result;
 
-    async function attempt(steps: Scenario, shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
+    async function attempt(steps: readonly Step[], shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
         let performed: Step[] = [];
         let monitor = new Monitor(config.rules ?? [], steps, locators, performed);
         let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
@@ -156,7 +156,7 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
     }
 }
 
-async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: Scenario, choices: Choose[], screenshots: boolean) {
+async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: readonly Step[], choices: Choose[], screenshots: boolean) {
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
     let lastActiveMs = 0;
