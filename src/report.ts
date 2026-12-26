@@ -8,6 +8,8 @@ export interface Frame {
     image?: string;
     diagnostics: Diagnostic[];
     observations: number;
+    /** Whether an expectation waited for a quiet page because it already held, so nothing else showed that the last action had finished. */
+    waitedForQuiet?: boolean;
 }
 
 export interface Trace {
@@ -127,7 +129,7 @@ h1{font-size:clamp(19px,1.6vw,25px);margin:0;line-height:1.3}
 .controls{margin-left:auto;display:flex;border:1px solid #ccd8dd;border-radius:5px;background:white}
 .controls button{padding:2px 10px;font-size:18px}.controls button+button{border-left:1px solid #ccd8dd}
 img{width:100%;vertical-align:top;box-shadow:0 2px 10px #1d34451a}
-#info{font-size:13px;color:#526573;margin:10px 0 16px}
+#waited{font-size:14px}#info{font-size:13px;color:#526573;margin:10px 0 16px}
 pre{white-space:pre-wrap}a{color:#145d5b}
 @media(max-width:760px){
   header{gap:10px;padding:10px 14px}header strong{font-size:18px}#title{padding-left:10px}
@@ -154,7 +156,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
       <button id="next" aria-label="Next step" title="Next step (→)">→</button>
     </div>
   </div>
-  <img alt="Recorded screen" id="screen"><p id="blank">No screenshot was recorded for this step.</p><p id="info"></p><pre id="events"></pre>
+  <img alt="Recorded screen" id="screen"><p id="blank">No screenshot was recorded for this step.</p><p id="info"></p><p id="waited">This already held before the last action, so Bushwack waited for the page to go quiet. To save the wait, expect something the action changes.</p><pre id="events"></pre>
   <details><summary>Replay steps</summary><pre id="code"></pre><a id="download" download="steps.json">Download steps as JSON</a></details>
 </article>
 </main>
@@ -272,7 +274,7 @@ function showAttempt(scenario,index){
   list.replaceChildren();
   run.frames.forEach((frame,i) => {
     let failed = run.failure && i == run.frames.length-1;
-    let button = row("button",i+1,frame.label,failed ? "failed" : "",failed ? "Failed" : "");
+    let button = row("button",i+1,frame.label,failed ? "failed" : "",failed ? "Failed" : frame.waitedForQuiet ? "Waited" : "");
     button.onclick = () => {
       showStep(i);
       if(compact.matches) get("stepPanel").open = false;
@@ -289,6 +291,7 @@ function showAttempt(scenario,index){
     get("previous").onclick = () => showStep(i-1);
     get("next").onclick = () => showStep(i+1);
     get("info").textContent = (frame.url || "") + " · " + frame.observations + " observations";
+    get("waited").hidden = !frame.waitedForQuiet;
     get("screen").hidden = !frame.image;
     get("blank").hidden = !!frame.image;
     get("screen").alt = "Step " + (i+1) + " · " + frame.label;

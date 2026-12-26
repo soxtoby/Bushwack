@@ -28,7 +28,8 @@ export type Action =
     | { kind: "click"; target: Locator }
     | { kind: "fill" | "press" | "select"; target: Locator; value: string };
 
-export type Step = Action | { kind: "expect"; condition: Condition };
+export type Expectation = { kind: "expect"; condition: Condition };
+export type Step = Action | Expectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });

@@ -7,30 +7,41 @@ declare global {
     interface Window {
         bushwackWatch: Watch;
         bushwackObserve(value: string): void;
-        bushwack: { read: typeof read; prepare: typeof prepare };
+        bushwack: { read: typeof read; prepare: typeof prepare; leave: typeof leave };
     }
 }
 
-let watch = window.bushwackWatch;
 let previous: string | undefined;
 let active = false;
 let afterAction = false;
-window.bushwack = { read, prepare };
+let leaving = false;
+window.bushwack = { read, prepare, leave };
+// Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
+addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
 function read(discover: boolean) {
     // Chrome can run the injected script before the new document has a body.
     if (!document.body)
         return null;
 
+    watchChanges();
+    sample(afterAction);
+    afterAction = false;
+    return { controls: discover ? controls() : [], animating: finiteAnimations().length > 0, loading: document.readyState != "complete" };
+}
+
+function leave() {
+    leaving = true;
+    window.stop();
+    location.replace("about:blank");
+}
+
+function watchChanges() {
     if (!active) {
         active = true;
         new MutationObserver(() => sample()).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
         requestAnimationFrame(frame);
     }
-
-    sample(afterAction);
-    afterAction = false;
-    return discover ? controls() : [];
 }
 
 function frame() {
@@ -39,7 +50,7 @@ function frame() {
 }
 
 function sample(force = false) {
-    let values = watch.conditions.map(({ target, kind }) => evaluate(kind, query(target).filter(isVisible)));
+    let values = window.bushwackWatch.conditions.map(({ target, kind }) => evaluate(kind, query(target).filter(isVisible)));
     let state = { url: location.href, text: document.body?.innerText ?? "", values };
     let key = JSON.stringify(state);
     if (force || key != previous) {
@@ -62,15 +73,24 @@ function evaluate(kind: Condition["kind"], elements: HTMLElement[]) {
 }
 
 function prepare(action: Action) {
+    if (!document.body)
+        return null;
+
+    // An action can be the first thing to reach a new document, so its screen is recorded before the action changes it.
+    watchChanges();
+    sample();
     let elements = query(action.target).filter(isVisible);
     if (elements.length > 1)
         throw new Error("Ambiguous locator " + JSON.stringify(action.target));
 
     let element = elements[0];
-    if (!element || isDisabled(element))
+    if (!element || isDisabled(element) || action.kind == "fill" && textField(element)?.readOnly)
         return null;
 
     element.scrollIntoView({ block: "center", behavior: "instant" });
+    if (isMoving(element))
+        return null;
+
     let rect = element.getBoundingClientRect();
     let x = rect.x + rect.width / 2;
     let y = rect.y + rect.height / 2;
@@ -93,7 +113,7 @@ function prepare(action: Action) {
 
         if (action.kind == "fill") {
             let input = textField(element);
-            if (!input || input.readOnly)
+            if (!input)
                 throw new Error("Expected an editable field");
 
             input.select();
@@ -147,7 +167,7 @@ function candidateLocators(element: HTMLElement, input?: HTMLInputElement | HTML
 }
 
 function matches(element: HTMLElement) {
-    return watch.locators.flatMap((locator, index) => query(locator).includes(element) ? [index] : []);
+    return window.bushwackWatch.locators.flatMap((locator, index) => query(locator).includes(element) ? [index] : []);
 }
 
 function query(locator: Locator): HTMLElement[] {
@@ -169,6 +189,19 @@ function textField(element: HTMLElement) {
 
 function fieldValue(element: HTMLElement) {
     return textField(element)?.value ?? (element instanceof HTMLSelectElement ? element.value : null);
+}
+
+function isMoving(element: HTMLElement) {
+    return finiteAnimations().some(effect => effect.target?.contains(element) && effect.getKeyframes().some(changesGeometry));
+}
+
+function changesGeometry({ offset, computedOffset, easing, composite, ...properties }: ComputedKeyframe) {
+    return Object.keys(properties).some(property => !/color|opacity|shadow|filter|visibility|background|outline/i.test(property));
+}
+
+function finiteAnimations() {
+    return document.getAnimations().flatMap(({ playState, effect }) =>
+        playState == "running" && effect instanceof KeyframeEffect && effect.getComputedTiming().endTime != Infinity ? [effect] : []);
 }
 
 function isDisabled(element: HTMLElement) {

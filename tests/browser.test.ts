@@ -34,6 +34,7 @@ let properties = [
     property("Stay on site", always(state => state.url.startsWith(url))),
     property("Cancel hides progress", after(click(button("Cancel")), next(hidden(progress))))
 ] as const;
+let polls = 0;
 afterAll(() => server.stop(true));
 
 describe("browser", () => {
@@ -175,9 +176,27 @@ describe("run", () => {
             await page.read(async path => (await fetch(path)).status, "/slow.js") == 200));
         let sut = browser({ driver, url, properties: [reachable] });
 
-        let result = await sut.run([click(save)]);
+        let result = await sut.run([expectVisible(save), click(save), expectVisible(text("Saved"))]);
 
-        expect(result.runs[0]!.hits[reachable.name]).toBe(2);
+        expect(result.runs[0]!.hits[reachable.name]).toBeGreaterThanOrEqual(2);
+    });
+
+    test("clicks a button once it stops moving", async () => {
+        let sut = browser({ driver, url: url + "motion", properties: [] });
+
+        await sut.run([click(button("Open")), click(button("Confirm")), expectVisible(text("Confirmed"))]);
+    });
+
+    test("clicks a button once it is the only match", async () => {
+        let sut = browser({ driver, url: url + "motion", properties: [] });
+
+        await sut.run([click(button("Swap")), click(button("Next")), expectVisible(text("Went next"))]);
+    });
+
+    test("fills a field once it becomes editable", async () => {
+        let sut = browser({ driver, url: url + "motion", properties: [] });
+
+        await sut.run([click(button("Unlock")), fill(email, "ada@example.test"), expectState(hasValue(email, "ada@example.test"))]);
     });
 
     test("types the resolved value and records the scripted one", async () => {
@@ -219,19 +238,51 @@ describe("run", () => {
         expect(resets).toBe(2);
     });
 
+    test("starts each run with nothing left by the last", async () => {
+        let sut = browser({ driver, url: url + "traces" });
+        let clean = expectVisible(text("0 stored, 2 pages, unnamed"));
+
+        await sut.run(fc.constant([clean, click(button("Leave traces")), expectVisible(text("4 stored, 3 pages, named"))]), { runs: 3 });
+    });
+
+    test("stops the last page's requests before the next run opens", async () => {
+        let sut = browser({ driver, url: url + "polling" });
+
+        await sut.run([expectVisible(text("Polled"))]);
+        await browser({ driver, url }).run([expectVisible(save)]);
+
+        let pollsBefore = polls;
+        await Bun.sleep(200);
+
+        expect(pollsBefore).toBeGreaterThan(0);
+        expect(polls).toBe(pollsBefore);
+    });
+
+    test("opens the next run after a page that asks to confirm leaving", async () => {
+        let sut = browser({ driver, url: url + "confirm" });
+
+        await sut.run(fc.constant([click(button("Edit")), expectVisible(text("Unsaved"))]), { runs: 2 });
+    });
+
+    test("opens the next run after a page that hangs as it leaves", async () => {
+        let sut = browser({ driver, url: url + "confirm" });
+
+        await sut.run(fc.constant([click(button("Stick")), expectVisible(text("Stuck"))]), { runs: 2 });
+    }, 15000);
+
     test("isolates storage and cookies across overlapping sessions on the same origin", async () => {
         let first = await driver.connect();
         let second = await webview().connect();
         let watch = { conditions: [], locators: [] };
         try {
             await first.open(url + "storage?first", watch);
-            await first.perform(click(button("Store")));
+            await first.perform(click(button("Store")), 3000);
             await second.open(url + "storage?second", watch);
-            await second.perform(click(button("Check")));
+            await second.perform(click(button("Check")), 3000);
             expect((await second.read(false)).observations.at(-1)?.text).toContain("empty / empty");
 
-            await second.perform(click(button("Store")));
-            await first.perform(click(button("Check")));
+            await second.perform(click(button("Store")), 3000);
+            await first.perform(click(button("Check")), 3000);
             expect((await first.read(false)).observations.at(-1)?.text).toContain("first / token=first");
         } finally {
             await second.close();
@@ -302,12 +353,16 @@ test("a shared report opens the replayed failure and switches screenshots, check
     expect(await view.evaluate('document.querySelector("#attempts [aria-current=true]").textContent')).toBe("✕Original failure");
     expect(await view.evaluate('document.querySelector("#unconfirmed").hidden')).toBe(false);
     await view.click("#scenarios button:first-child");
+    expect(await view.evaluate('Array.from(document.querySelectorAll("#steps .label"), label => label.closest("button").querySelector(".mark").textContent + " " + label.textContent)')).toEqual(["4 Waited"]);
+    await view.click("#steps button:nth-child(4)");
+    expect(await view.evaluate('document.querySelector("#waited").hidden')).toBe(false);
     await view.scrollTo("#steps button:nth-child(10)");
     await view.click("#steps button:nth-child(10)");
     expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Edit </script>");
     expect(await view.evaluate('document.querySelector("#failure").hidden')).toBe(true);
     expect(await view.evaluate('document.querySelector("#screen").alt')).toContain("Step 10");
     expect(await view.evaluate('document.querySelector("#blank").hidden')).toBe(false);
+    expect(await view.evaluate('document.querySelector("#waited").hidden')).toBe(true);
     expect(await view.evaluate('document.querySelector("#events").textContent')).toBe("");
     expect(await view.evaluate('document.querySelector("#code").textContent')).toContain("Ada");
     expect(await view.evaluate(`(() => {
@@ -372,6 +427,33 @@ async function serve(request: Request) {
         return new Response("", { headers: { "content-type": "text/javascript" } });
     }
 
+    if (path == "/poll") {
+        polls++;
+        return new Response();
+    }
+
+    if (path == "/polling")
+        return new Response("<p></p><script>setInterval(() => fetch('/poll').then(() => document.querySelector('p').textContent='Polled'), 60)</script>", { headers: { "content-type": "text/html" } });
+
+    if (path == "/traces")
+        return new Response(`
+            <button onclick="localStorage.a=1;sessionStorage.a=1;document.cookie='a=1';window.name='named';history.pushState({}, '', '/traces');indexedDB.open('a').onsuccess=show">Leave traces</button>
+            <p></p>
+            <script>
+                async function show() {
+                    let databases = await indexedDB.databases();
+                    let stored = localStorage.length + sessionStorage.length + document.cookie.split("=").length - 1 + databases.length;
+                    document.querySelector("p").textContent = stored + " stored, " + history.length + " pages, " + (window.name || "unnamed");
+                }
+                show();
+            </script>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/confirm")
+        return new Response(`
+            <button onclick="document.querySelector('p').textContent='Unsaved';addEventListener('beforeunload', event => event.preventDefault())">Edit</button>
+            <button onclick="document.querySelector('p').textContent='Stuck';window.stop=() => { while (true); }">Stick</button>
+            <p></p>`, { headers: { "content-type": "text/html" } });
+
     if (path == "/fail")
         return new Response("Unavailable", { status: 503 });
 
@@ -385,6 +467,17 @@ async function serve(request: Request) {
         return new Response(`
             <div role="textbox"><input role="" aria-label="Email"></div>
             <button onclick="document.querySelector('input').readOnly=true">Lock</button>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/motion")
+        return new Response(`
+            <style>#dialog { position: absolute; left: 0; animation: arrive 400ms linear } @keyframes arrive { from { left: 900px } }</style>
+            <button onclick="document.querySelector('#dialog').hidden=false">Open</button>
+            <div id="dialog" hidden><button onclick="document.querySelector('p').textContent=document.querySelector('#dialog').getAnimations().length ? 'Clicked while moving' : 'Confirmed'">Confirm</button></div>
+            <button onclick="document.querySelector('#swap').hidden=false;setTimeout(() => document.querySelector('#outgoing').remove(), 100)">Swap</button>
+            <div id="swap" hidden><button id="outgoing">Next</button><button onclick="document.querySelector('p').textContent='Went next'">Next</button></div>
+            <label>Email<input readonly></label>
+            <button onclick="setTimeout(() => document.querySelector('input').readOnly=false, 100)">Unlock</button>
+            <p></p>`, { headers: { "content-type": "text/html" } });
 
     if (path == "/route")
         return new Response(`

@@ -20,13 +20,16 @@ export interface Reading {
     observations: Observation[];
     diagnostics: Diagnostic[];
     pending: boolean;
+    /** Whether an animation that will end is running anywhere on the page. */
+    animating: boolean;
     controls: Control[];
 }
 
 export interface Session {
     open(url: string, watch: Watch): Promise<void>;
     read(discover: boolean): Promise<Reading>;
-    perform(action: Action): Promise<{ timeMs: number; matches: number[] }>;
+    /** Resolves to null if the target cannot be acted on within `waitMs`. */
+    perform(action: Action, waitMs: number): Promise<{ timeMs: number; matches: number[] } | null>;
     evaluate(script: string): Promise<unknown>;
     screenshot(): Promise<string>;
     close(): Promise<void>;

@@ -1,7 +1,7 @@
 import { WebView } from "bun";
 import { join } from "node:path";
 import type { Action, Diagnostic } from "./api.js";
-import type { Control, Observation, Session } from "./driver.js";
+import type { Control, Observation, Session, Watch } from "./driver.js";
 
 // Bun uses the first WebView's launch options for the whole process.
 export const chromeBackend: WebView.Backend = {
@@ -13,84 +13,155 @@ export const chromeBackend: WebView.Backend = {
         : []
 };
 
-let script = await loadInstrumentation();
+let instrumentation = await loadInstrumentation();
 
-export function connect(): Session {
+/** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
+export interface Tab extends Session {
+    /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
+    leave(): void;
+}
+
+export function createTab(): Tab {
     let diagnostics: Diagnostic[] = [];
     let observations: Observation[] = [];
     let pending = new Map<string, string>();
-    let view = new WebView({
-        width: 1280, height: 900,
-        backend: chromeBackend,
-        console(type, ...values) {
-            if (type == "error")
-                diagnostics.push({ kind: "console", message: values.map(value => typeof value == "string" ? value : JSON.stringify(value)).join(" ") });
-        }
-    });
-
-    let events: EventTarget = view;
-    events.addEventListener("Runtime.bindingCalled", event => {
-        let { name: bindingName, payload } = (event as MessageEvent).data;
-        if (bindingName == "bushwackObserve")
-            observations.push(JSON.parse(payload));
-    });
-    events.addEventListener("Runtime.exceptionThrown", event => {
-        let { exceptionDetails: details } = (event as MessageEvent).data;
-        diagnostics.push({ kind: "exception", message: details.exception?.description ?? details.text });
-    });
-    events.addEventListener("Network.requestWillBeSent", event => {
-        let { type, requestId, request } = (event as MessageEvent).data;
-        if (type == "Fetch" || type == "XHR")
-            pending.set(requestId, request.url);
-    });
-    events.addEventListener("Network.loadingFinished", event => pending.delete((event as MessageEvent).data.requestId));
-    events.addEventListener("Network.loadingFailed", event => {
-        let { requestId, errorText, canceled } = (event as MessageEvent).data;
-        let url = pending.get(requestId);
-        pending.delete(requestId);
-        if (!canceled)
-            diagnostics.push({ kind: "network", url, message: errorText + " " + (url ?? "") });
-    });
-    events.addEventListener("Network.responseReceived", event => {
-        let { status, url } = (event as MessageEvent).data.response;
-        if (status >= 400)
-            diagnostics.push({ kind: "http", url, status, message: status + " " + url });
-    });
+    let view: WebView | undefined;
+    let left: Promise<boolean> | undefined;
+    let watchScriptId: string | undefined;
 
     return {
         async open(url, watch) {
+            if (view && !await left) {
+                view.close();
+                view = undefined;
+            }
+            view ??= await createView();
+            left = undefined;
+            diagnostics = [];
+            observations = [];
+            pending.clear();
+
             let origin = new URL(url).origin;
-            // Bun establishes the CDP session on the first navigation.
-            await view.navigate("about:blank");
-            await view.cdp("Runtime.enable");
-            await view.cdp("Network.enable");
-            await view.cdp("Network.clearBrowserCookies");
-            await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+            await clearState(view, origin);
             await view.cdp("Network.setBlockedURLs", {
                 urlPatterns: [{ urlPattern: origin + "/*", block: false }, { urlPattern: "*://*:*/*", block: true }]
             });
-            await view.cdp("Runtime.addBinding", { name: "bushwackObserve" });
-            await view.cdp("Page.addScriptToEvaluateOnNewDocument", {
-                source: "if(window===top){window.bushwackWatch=" + JSON.stringify(watch) + ";(()=>{" + script + "\n})();}"
-            });
-            await view.navigate(url);
+            await replaceWatch(view, watch);
+
+            let { errorText } = await view.cdp<{ errorText?: string }>("Page.navigate", { url });
+            if (errorText)
+                throw new Error("Could not open " + url + ": " + errorText);
         },
         async read(discover) {
-            let controls = await view.evaluate<Control[] | null>("window.bushwack.read(" + discover + ")");
+            let page = await view!.evaluate<{ controls: Control[]; animating: boolean; loading: boolean } | null>("window.bushwack.read(" + discover + ")");
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
-                controls: controls ?? [],
-                pending: controls == null || pending.size > 0 || view.loading
+                controls: page?.controls ?? [],
+                animating: !!page?.animating,
+                pending: page == null || page.loading || pending.size > 0 || view!.loading
             };
         },
-        perform: action => perform(view, action),
-        evaluate: script => view.evaluate(script),
-        screenshot: () => view.screenshot({ encoding: "base64" }),
+        perform: (action, waitMs) => perform(view!, action, waitMs),
+        evaluate: script => view!.evaluate(script),
+        screenshot: () => view!.screenshot({ encoding: "base64" }),
+        leave() {
+            left = Promise.race([leavePage(view!), Bun.sleep(1000).then(() => false)]);
+        },
         async close() {
-            view.close();
+            view?.close();
         }
     };
+
+    async function createView() {
+        let newView = new WebView({
+            width: 1280, height: 900,
+            backend: chromeBackend,
+            console(type, ...values) {
+                if (type == "error")
+                    diagnostics.push({ kind: "console", message: values.map(value => typeof value == "string" ? value : JSON.stringify(value)).join(" ") });
+            }
+        });
+        watchEvents(newView);
+        watchScriptId = undefined;
+
+        // Bun establishes the CDP session on the first navigation.
+        await newView.navigate("about:blank");
+        await newView.cdp("Runtime.enable");
+        await newView.cdp("Network.enable");
+        await newView.cdp("Runtime.addBinding", { name: "bushwackObserve" });
+        // Chrome reuses the compiled script between pages as long as its source stays the same, so what a run watches is added separately.
+        await newView.cdp("Page.addScriptToEvaluateOnNewDocument", {
+            source: "if(window==top&&location.href!='about:blank'){(()=>{" + instrumentation + "\n})();}"
+        });
+        return newView;
+    }
+
+    function watchEvents(events: EventTarget) {
+        events.addEventListener("Runtime.bindingCalled", event => {
+            let { name: bindingName, payload } = (event as MessageEvent).data;
+            if (bindingName == "bushwackObserve")
+                observations.push(JSON.parse(payload));
+        });
+        events.addEventListener("Runtime.exceptionThrown", event => {
+            let { exceptionDetails: details } = (event as MessageEvent).data;
+            diagnostics.push({ kind: "exception", message: details.exception?.description ?? details.text });
+        });
+        events.addEventListener("Network.requestWillBeSent", event => {
+            let { type, requestId, request } = (event as MessageEvent).data;
+            if (type == "Fetch" || type == "XHR")
+                pending.set(requestId, request.url);
+        });
+        events.addEventListener("Network.loadingFinished", event => pending.delete((event as MessageEvent).data.requestId));
+        events.addEventListener("Network.loadingFailed", event => {
+            let { requestId, errorText, canceled } = (event as MessageEvent).data;
+            let url = pending.get(requestId);
+            pending.delete(requestId);
+            if (!canceled)
+                diagnostics.push({ kind: "network", url, message: errorText + " " + (url ?? "") });
+        });
+        events.addEventListener("Network.responseReceived", event => {
+            let { status, url } = (event as MessageEvent).data.response;
+            if (status >= 400)
+                diagnostics.push({ kind: "http", url, status, message: status + " " + url });
+        });
+    }
+
+    async function replaceWatch(currentView: WebView, watch: Watch) {
+        if (watchScriptId)
+            await currentView.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: watchScriptId });
+
+        let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+            source: "window.bushwackWatch=" + JSON.stringify(watch)
+        });
+        watchScriptId = identifier;
+    }
+}
+
+/** Clears what the server and page scripts can store. `leavePage` clears what belongs to the tab. */
+async function clearState(view: WebView, origin: string) {
+    await view.cdp("Network.clearBrowserCookies");
+    await view.cdp("Storage.clearDataForOrigin", {
+        origin,
+        // "all" also clears Chrome's shader cache, which pages cannot read and which takes longer than everything else together.
+        storageTypes: "cookies,file_systems,indexeddb,local_storage,service_workers,cache_storage"
+    });
+    await view.cdp("Page.resetNavigationHistory");
+}
+
+/** Resolves to whether the tab is left on a blank page that carries nothing over. */
+async function leavePage(view: WebView) {
+    try {
+        // The page itself goes to about:blank because Chrome would move a navigation from outside to a new process.
+        await view.evaluate("window.bushwack.leave()");
+        while (await view.evaluate("location.href") != "about:blank")
+            await Bun.sleep(1);
+
+        await view.evaluate("sessionStorage.clear(),window.name=''");
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 async function loadInstrumentation() {
@@ -105,18 +176,23 @@ async function loadInstrumentation() {
     return bundle.outputs[0]!.text();
 }
 
-async function perform(view: WebView, action: Action) {
-    let deadlineMs = Date.now() + 3000;
-    let target;
+async function perform(view: WebView, action: Action, waitMs: number) {
+    let deadlineMs = Date.now() + waitMs;
+    let target: { x: number; y: number; timeMs: number; matches: number[] } | null = null;
     do {
-        target = await view.evaluate<{ x: number; y: number; timeMs: number; matches: number[] } | null>(
-            "window.bushwack.prepare(" + JSON.stringify(action) + ")");
+        try {
+            target = await view.evaluate("window.bushwack.prepare(" + JSON.stringify(action) + ")");
+        } catch (error) {
+            // Two elements can match while one replaces the other, and a page can navigate, so only a lasting problem is an error.
+            if (Date.now() >= deadlineMs)
+                throw error;
+        }
         if (!target)
-            await Bun.sleep(20);
+            await Bun.sleep(4);
     } while (!target && Date.now() < deadlineMs);
 
     if (!target)
-        throw new Error("No actionable match for " + JSON.stringify(action.target));
+        return null;
 
     if (action.kind == "click")
         await view.click(target.x, target.y);

@@ -1,4 +1,4 @@
-import type { Action, Diagnostic, Locator, Page, Predicate, Property, Requirement, State, Step, Verdict } from "./api.js";
+import type { Action, Condition, Diagnostic, Locator, Page, Predicate, Property, Requirement, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Watch } from "./driver.js";
 
 export class Violation extends Error {
@@ -22,6 +22,9 @@ export class Monitor {
     private pending: Obligation[] = [];
     private diagnostics: Diagnostic[] = [];
     private holding = new Set<string>();
+    private expected: Condition[];
+    private changed: Set<Condition>;
+    private lastActionMs = 0;
 
     constructor(private readonly properties: readonly Property[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         this.watch.locators = [...locators];
@@ -43,10 +46,10 @@ export class Monitor {
             }
         }
 
-        for (let step of steps) {
-            if (step.kind == "expect")
-                this.watch.conditions.push(step.condition);
-        }
+        this.expected = steps.flatMap(step => step.kind == "expect" ? [step.condition] : []);
+        this.watch.conditions.push(...this.expected);
+        // Nothing is on screen before the page opens, so only an expected absence already holds.
+        this.changed = new Set(this.expected.filter(condition => condition.kind != "hidden"));
     }
 
     get waiting() {
@@ -59,6 +62,9 @@ export class Monitor {
     }
 
     action(action: Action, trigger: { matches: number[]; timeMs: number }) {
+        this.lastActionMs = trigger.timeMs;
+        this.changed.clear();
+        this.noteFalseExpectations();
         for (let { name: propertyName, formula } of this.properties) {
             if (formula.kind == "after" && formula.action.kind == action.kind
                 && trigger.matches.includes(this.watch.locators.indexOf(formula.action.target))
@@ -72,6 +78,9 @@ export class Monitor {
         for (let state of reading.observations) {
             let initial = !this.latest;
             this.latest = state;
+            if (state.timeMs <= this.lastActionMs)
+                this.changed.clear();
+            this.noteFalseExpectations();
             for (let { name: propertyName, formula } of this.properties) {
                 if (formula.kind == "always" || formula.kind == "never") {
                     this.hit(propertyName);
@@ -90,14 +99,16 @@ export class Monitor {
         }
     }
 
-    /** Judges the diagnostics gathered since the last call against the screen the page has settled on. */
+    /** Judges the diagnostics not yet accepted against the latest screen. One that fails is judged again by the next call. */
     judgeDiagnostics() {
         let state: State = this.latest ?? { url: "", text: "", timeMs: 0 };
-        for (let event of this.diagnostics.splice(0)) {
+        while (this.diagnostics.length) {
+            let event = this.diagnostics[0]!;
             for (let { name: propertyName, formula } of this.properties) {
                 if (formula.kind == "diagnostic" && !formula.accepts(event, state))
                     throw new Violation(propertyName, event.message);
             }
+            this.diagnostics.shift();
         }
     }
 
@@ -118,6 +129,11 @@ export class Monitor {
         }
     }
 
+    /** Whether an expectation has been false at any point from just before the last action. */
+    hasChanged(condition: Condition) {
+        return this.changed.has(condition);
+    }
+
     checkClock(timeMs: number) {
         for (let item of this.pending)
             this.checkDeadline(item, timeMs);
@@ -135,6 +151,13 @@ export class Monitor {
             return sampled == (typeof condition.value == "function" ? condition.value() : condition.value);
 
         return !!sampled;
+    }
+
+    private noteFalseExpectations() {
+        for (let condition of this.expected) {
+            if (!this.test(condition))
+                this.changed.add(condition);
+        }
     }
 
     private checkWhen(property: string, condition: Predicate, then: Predicate | Requirement, state: Observation) {

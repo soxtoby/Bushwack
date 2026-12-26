@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Locator, Page, Property, Step } from "./api.js";
-import type { Control, Driver, Session } from "./driver.js";
+import type { Action, Expectation, Locator, Page, Property, Step } from "./api.js";
+import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
@@ -149,85 +149,192 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: Scenario, choices: Choose[], screenshots: boolean) {
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
+    let lastActiveMs = 0;
+    let actionFinished = false;
+    let checksPassed = false;
+    let failedCheck: { error: unknown; activeMs: number } | undefined;
     let page: Page = {
         read: (callback, argument) => session.evaluate("(" + callback + ")(" + JSON.stringify(argument) + ")") as Promise<any>
     };
 
-    async function read(discover: boolean) {
-        let reading = await session.read(discover);
-        frame.diagnostics.push(...reading.diagnostics);
-        frame.observations += reading.observations.length;
-        frame.url = reading.observations.at(-1)?.url ?? monitor.latest?.url;
-        monitor.observe(reading);
-        monitor.checkClock(Date.now());
-        return reading;
-    }
-
-    async function settle(step?: Step) {
-        let startedMs = Date.now();
-        let quietMs = startedMs;
-        let ready = false;
-        do {
-            let reading = await read(false);
-
-            if (reading.pending || reading.observations.length)
-                quietMs = Date.now();
-
-            ready = Date.now() - quietMs >= 40 && (step?.kind != "expect" || monitor.test(step.condition));
-            if (!ready && Date.now() - startedMs > timeoutMs)
-                throw new Error(step?.kind == "expect" ? "Expected " + JSON.stringify(step.condition) : "Page did not settle");
-
-            if (!ready)
-                await delay(10);
-        } while (!ready);
-
-        monitor.judgeDiagnostics();
-    }
-
-    async function step(action?: Step) {
-        frame = { label: describe(action), diagnostics: [], observations: 0 };
-        trace.frames.push(frame);
-        if (action)
-            trace.steps.push(action);
-
-        if (!action)
-            await session.open(config.url, monitor.watch);
-        else if (action.kind != "expect")
-            monitor.action(action, await session.perform(await config.resolve?.(action) ?? action));
-
-        await settle(action);
-        await monitor.checkSettled(page);
-        if (screenshots)
-            frame.image = await session.screenshot();
-    }
-
     try {
-        await step();
-        for (let action of steps)
-            await step(action);
+        await open();
+        for (let step of steps)
+            await (step.kind == "expect" ? expect(step) : act(step));
 
-        for (let choose of choices) {
-            let reading = await read(true);
-            monitor.judgeDiagnostics();
-            let action = choose(reading.controls, monitor.latest!.url);
-            if (!action)
-                break;
+        let exploring = true;
+        for (let index = 0; exploring && index < choices.length; index++)
+            exploring = await explore(choices[index]!);
 
-            await step(action);
-        }
-
-        if (config.report)
-            await read(false);
-
-        while (monitor.waiting)
-            await settle();
-
-        monitor.judgeDiagnostics();
+        do
+            await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
+        while (monitor.waiting);
     } catch (error) {
         // A failed request or logged error usually explains what went wrong after it, so one still waiting to be judged is reported first.
         monitor.judgeDiagnostics();
         throw error;
     }
+
+    async function open() {
+        startFrame();
+        await session.open(config.url, monitor.watch);
+        await read();
+        await takeScreenshot();
+    }
+
+    async function act(action: Action) {
+        startFrame(action);
+        if (!await perform(action, 3000))
+            throw new Error("No actionable match for " + JSON.stringify(action.target));
+
+        await takeScreenshot();
+    }
+
+    /** An expectation that was false when the action happened proves its result has arrived. Otherwise only a quiet page suggests it. */
+    async function expect(step: Expectation) {
+        let { condition } = step;
+        startFrame(step);
+        await waitUntil(
+            () => {
+                let holds = !!monitor.test(condition);
+                let proven = holds && (monitor.hasChanged(condition) || actionFinished && condition.kind != "hidden");
+                let finished = proven || holds && isQuiet();
+                actionFinished ||= finished;
+                frame.waitedForQuiet = !proven && (frame.waitedForQuiet || holds && !finished);
+                return finished;
+            },
+            () => "Expected " + JSON.stringify(condition),
+            () => delay(2)
+        );
+        await takeScreenshot();
+    }
+
+    /** Takes one exploratory action. A control can disappear between being found and being used, in which case another is chosen. */
+    async function explore(choose: Choose) {
+        let deadlineMs = Date.now() + timeoutMs;
+        let action: Action | undefined;
+        let performed = false;
+        do {
+            await nextFrame();
+            await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
+            let { controls, diagnostics } = await read(true);
+            if (diagnostics.length)
+                await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
+
+            action = choose(controls, monitor.latest!.url);
+            if (action) {
+                startFrame(action);
+                performed = await perform(action, 100);
+                if (!performed && Date.now() > deadlineMs)
+                    throw new Error("No actionable match for " + JSON.stringify(action.target));
+
+                if (!performed)
+                    discardFrame();
+            }
+        } while (action && !performed);
+
+        if (performed)
+            await takeScreenshot();
+
+        return performed;
+    }
+
+    async function perform(action: Action, waitMs: number) {
+        let trigger = await session.perform(await config.resolve?.(action) ?? action, waitMs);
+        if (trigger) {
+            monitor.action(action, trigger);
+            actionFinished = false;
+            checksPassed = false;
+            await read();
+        }
+        return !!trigger;
+    }
+
+    /** Waits for `arrived`, then for the checks to pass. A check that fails while the page is changing may only be early, so it fails the run once the page is quiet. */
+    async function waitUntil(arrived: (reading: Reading) => boolean, failure: () => string, pause: () => Promise<unknown>) {
+        let deadlineMs = Date.now() + timeoutMs;
+        while (!arrived(await read()) || !await passesChecks()) {
+            if (Date.now() > deadlineMs)
+                throw failedCheck?.error ?? new Error(failure());
+
+            await pause();
+        }
+    }
+
+    async function passesChecks() {
+        let quiet = isQuiet();
+        let unchangedSinceFailure = failedCheck?.activeMs == lastActiveMs;
+        if (quiet || !unchangedSinceFailure) {
+            try {
+                monitor.judgeDiagnostics();
+                if (!checksPassed)
+                    await monitor.checkSettled(page);
+                checksPassed = true;
+                failedCheck = undefined;
+            } catch (error) {
+                if (quiet)
+                    throw error;
+
+                failedCheck = { error, activeMs: lastActiveMs };
+            }
+        }
+        return !failedCheck;
+    }
+
+    /** Waits briefly for changes and animations to finish so the picture is clear. The limit keeps a slow request's loading state visible. */
+    async function takeScreenshot() {
+        if (screenshots) {
+            let deadlineMs = Date.now() + 250;
+            let reading: Reading;
+            do {
+                await nextFrame();
+                reading = await read();
+            } while ((isChanging(reading) || reading.animating) && Date.now() < deadlineMs);
+
+            frame.image = await session.screenshot();
+        }
+    }
+
+    async function read(discover = false) {
+        let reading = await session.read(discover);
+        frame.diagnostics.push(...reading.diagnostics);
+        frame.observations += reading.observations.length;
+        frame.url = reading.observations.at(-1)?.url ?? monitor.latest?.url;
+        if (isChanging(reading))
+            lastActiveMs = Date.now();
+        if (reading.observations.length)
+            checksPassed = false;
+
+        monitor.observe(reading);
+        monitor.checkClock(Date.now());
+        return reading;
+    }
+
+    function isQuiet() {
+        return Date.now() - lastActiveMs >= 40;
+    }
+
+    function startFrame(step?: Step) {
+        frame = { label: describe(step), diagnostics: [], observations: 0 };
+        trace.frames.push(frame);
+        if (step)
+            trace.steps.push(step);
+    }
+
+    function discardFrame() {
+        trace.frames.pop();
+        trace.steps.pop();
+        frame = trace.frames.at(-1)!;
+    }
+
+    function nextFrame(): Promise<unknown> {
+        // Navigating away discards the document along with its animation frames.
+        return session.evaluate("new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))").catch(() => delay(5));
+    }
+}
+
+function isChanging(reading: Reading) {
+    return reading.pending || reading.observations.length > 0;
 }
 
 function describe(step?: Step) {
