@@ -160,6 +160,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
     let lastActiveMs = 0;
+    let animating = false;
     let actionFinished = false;
     let checksPassed = false;
     let failedCheck: { error: unknown; activeMs: number } | undefined;
@@ -260,7 +261,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         return !!trigger;
     }
 
-    /** Waits for `arrived`, then for the checks to pass. A check that fails while the page is changing may only be early, so it fails the run once the page is quiet. */
+    /** Waits for `arrived`, then for the checks to pass. A check that fails while the page is changing may only be early, so it fails the run once the page is quiet and its animations have ended. */
     async function waitUntil(arrived: (reading: Reading) => boolean, failure: () => string, pause: () => Promise<unknown>) {
         let deadlineMs = Date.now() + timeoutMs;
         while (!arrived(await read()) || !await passesChecks()) {
@@ -272,9 +273,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     }
 
     async function passesChecks() {
-        let quiet = isQuiet();
+        let finished = isQuiet() && !animating;
         let unchangedSinceFailure = failedCheck?.activeMs == lastActiveMs;
-        if (quiet || !unchangedSinceFailure) {
+        if (finished || !unchangedSinceFailure) {
             try {
                 monitor.judgeDiagnostics();
                 if (!checksPassed)
@@ -282,7 +283,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 checksPassed = true;
                 failedCheck = undefined;
             } catch (error) {
-                if (quiet)
+                if (finished)
                     throw error;
 
                 failedCheck = { error, activeMs: lastActiveMs };
@@ -310,6 +311,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         frame.diagnostics.push(...reading.diagnostics);
         frame.observations += reading.observations.length;
         frame.url = reading.observations.at(-1)?.url ?? monitor.latest?.url;
+        animating = reading.animating;
         if (isChanging(reading))
             lastActiveMs = Date.now();
         if (reading.observations.length)

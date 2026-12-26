@@ -205,6 +205,35 @@ describe("settled", () => {
         expect(failure.trace.violation).toEqual({ rule: verified.name, detail: "The session is not verified." });
     });
 
+    test("is tried again when an animation ends", async () => {
+        let driver = fakeDriver({
+            act(page) {
+                Object.assign(page, { text: "Saved Old error", animating: true });
+                setTimeout(() => Object.assign(page, { text: "Saved", animating: false }), 150);
+            }
+        });
+        let sut = browser({ driver, url: "http://app.test/", rules: [rule("Clears errors", settled(state => !state.text.includes("Old error")))] });
+
+        await sut.run([go, expectVisible(text("Saved"))]);
+    });
+
+    test("fails once an animation ends if it still does not pass", async () => {
+        let endedMs = 0;
+        let driver = fakeDriver({
+            act(page) {
+                Object.assign(page, { text: "Old error", animating: true });
+                setTimeout(() => {
+                    page.animating = false;
+                    endedMs = Date.now();
+                }, 150);
+            }
+        });
+        let sut = browser({ driver, url: "http://app.test/", rules: [rule("Clears errors", settled(state => !state.text.includes("Old error")))] });
+
+        await expect(sut.run([go])).rejects.toThrow("Clears errors");
+        expect(endedMs).toBeGreaterThan(0);
+    });
+
     test("names the rule if the check throws", async () => {
         let verified = rule("Home requires a verified session", settled(() => { throw new Error("Expected true"); }));
         let sut = browser({ driver: fakeDriver(), url: "http://app.test/", rules: [verified] });
@@ -267,6 +296,7 @@ interface FakePage {
     text: string;
     diagnostics: Diagnostic[];
     pending: boolean;
+    animating: boolean;
 }
 
 interface FakeBehavior {
@@ -283,7 +313,7 @@ function expectationsThatWaited(result: Result) {
 function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavior = {}): Driver {
     return {
         async connect() {
-            let page: FakePage = { text: "Start", diagnostics: [], pending: false, ...structuredClone(opening) };
+            let page: FakePage = { text: "Start", diagnostics: [], pending: false, animating: false, ...structuredClone(opening) };
             let observedText: string | undefined;
             let conditions: Condition<unknown>[] = [];
 
@@ -296,7 +326,7 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
                     let values = conditions.map(({ kind, target }) => page.text.includes(target.value) == (kind == "visible"));
                     let observations = page.text == observedText ? [] : [{ url: "http://app.test/", text: page.text, timeMs: performance.timeOrigin + performance.now(), values }];
                     observedText = page.text;
-                    return { observations, diagnostics: page.diagnostics.splice(0), pending: page.pending, animating: false, controls };
+                    return { observations, diagnostics: page.diagnostics.splice(0), pending: page.pending, animating: page.animating, controls };
                 },
                 async perform(action) {
                     if (action.target.options?.name == "Gone")
