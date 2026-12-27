@@ -62,7 +62,18 @@ export function createTab(args: readonly string[]): Tab {
         evaluate: script => view!.evaluate(script),
         screenshot: () => view!.screenshot({ encoding: "base64" }),
         leave() {
-            left = Promise.race([leavePage(view!), Bun.sleep(1000).then(() => false)]);
+            if (!view)
+                return;
+
+            let current = view;
+            let aborted = false;
+            left = Promise.race([
+                leavePage(current, () => aborted),
+                Bun.sleep(1000).then(() => {
+                    aborted = true;
+                    return false;
+                })
+            ]);
         },
         async close() {
             view?.close();
@@ -190,18 +201,44 @@ function ignoreImpossibleKey(error: Error) {
 }
 
 /** Resolves to whether the tab is left on a blank page that carries nothing over. */
-async function leavePage(view: WebView) {
+async function leavePage(view: WebView, aborted: () => boolean) {
+    let contextCreated: (() => void) | undefined;
+    let onContext = (event: Event) => {
+        if ((event as MessageEvent).data?.context?.auxData?.isDefault) {
+            contextCreated?.();
+            contextCreated = undefined;
+        }
+    };
+    let nextContext = new Promise<void>(resolve => contextCreated = resolve);
+    view.addEventListener("Runtime.executionContextCreated", onContext);
     try {
         // The page itself goes to about:blank because Chrome would move a navigation from outside to a new process.
-        await view.evaluate("window.bushwack.leave()");
-        while (await view.evaluate("location.href") != "about:blank")
-            await Bun.sleep(1);
+        try {
+            await view.evaluate("window.bushwack.leave()");
+        } catch (error) {
+            if (!isNavigationError(error))
+                return false;
+        }
 
-        await view.evaluate("sessionStorage.clear(),window.name=''");
-        return true;
-    } catch {
+        while (!aborted()) {
+            await Promise.race([nextContext, Bun.sleep(10)]);
+            nextContext = new Promise<void>(resolve => contextCreated = resolve);
+            try {
+                if (await view.evaluate<boolean>("location.href == 'about:blank' && (sessionStorage.clear(), window.name = '', true)"))
+                    return true;
+            } catch (error) {
+                if (!isNavigationError(error))
+                    return false;
+            }
+        }
         return false;
+    } finally {
+        view.removeEventListener("Runtime.executionContextCreated", onContext);
     }
+}
+
+function isNavigationError(error: unknown) {
+    return error instanceof Error && /navigated|context was destroyed/i.test(error.message);
 }
 
 async function loadInstrumentation() {
