@@ -35,6 +35,9 @@ jobs:
             exit 1
           fi
       - run: bun install --frozen-lockfile
+      # Chrome can take over 10 seconds to start for the first time on a new runner, which would count towards the first test's timeout.
+      - name: Start Chrome once
+        run: google-chrome --headless --dump-dom about:blank > /dev/null
       - run: bun run verify
       # A version already on npm is skipped, so a release that failed partway can be re-run.
       - name: Publish to npm

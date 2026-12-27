@@ -341,7 +341,7 @@ Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclu
 
 **Put an expectation between screens.** If two screens both have a Continue button, expect something on the second screen before clicking again. Otherwise the second click could land on the first screen.
 
-**Allow enough time.** Set your runner's timeout to cover every run, plus the extra attempts made after a failure. The first test also launches the browser, which can take several seconds on a CI machine. Expectations wait up to 4 seconds. Change that with `timeoutMs`.
+**Allow enough time.** Set your runner's timeout to cover every run, plus the extra attempts made after a failure. On a new CI machine, Chrome can take over 10 seconds to start for the first time. To keep that out of your first test, run `google-chrome --headless --dump-dom about:blank` as an earlier step. Expectations wait up to 4 seconds. Change that with `timeoutMs`.
 
 **Check that your rules apply.** A `when` or `after` rule passes if its trigger never happens. `run` and `explore` return `{ seed, runs }`, and each run's `untriggered` lists the rules that never applied.
 
