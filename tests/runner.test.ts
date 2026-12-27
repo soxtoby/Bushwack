@@ -91,6 +91,36 @@ describe("exploration", () => {
         expect(result.runs[0]!.steps).toEqual([go]);
         expect(result.runs[0]!.frames.map(frame => frame.label)).toEqual(["Open page", "Click Go"]);
     });
+
+    test("minimizes a long exploratory failure in logarithmic runs without repeating traces", async () => {
+        let step = 0;
+        let seen = new Set<string>();
+        let duplicates = 0;
+        let driver = fakeDriver({
+            discover: () => [{ target: button(++step < 16 ? "Step " + step : "Boom"), matches: [], type: "click" }],
+            act(page, action) {
+                if (action.target.options?.name == "Boom")
+                    page.text = "Broken";
+            }
+        });
+        let sut = browser({
+            driver, url: "http://app.test/",
+            reset(steps) {
+                let key = JSON.stringify(steps);
+                if (steps.length && seen.has(key))
+                    duplicates++;
+                seen.add(key);
+            },
+            rules: [rule("Works", always(state => state.text != "Broken"))]
+        });
+
+        let failure = await capture(sut.explore({ steps: 16, seed: 1 }));
+
+        expect(failure.trace.steps).toEqual([click(button("Boom"))]);
+        expect(duplicates).toBe(0);
+        // 1 initial walk + 5 delta-debugging reductions + 1 check of empty suffix = 7 runs (vs 17 linearly).
+        expect(failure.result.runs.length).toBeLessThanOrEqual(8);
+    });
 });
 
 describe("a screenshot", () => {

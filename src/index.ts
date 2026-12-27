@@ -365,11 +365,38 @@ function describe(step?: Step) {
 
 async function minimize(failure: Failure, prefix: number, attempt: Attempt) {
     let steps = failure.trace.steps;
-    for (let index = steps.length - 1; index >= prefix; index--) {
-        let candidate = await attempt(steps.toSpliced(index, 1), true);
-        if (candidate && sameFailure(failure, candidate)) {
-            failure = candidate;
-            steps = candidate.trace.steps;
+    let tried = new Set([JSON.stringify(steps)]);
+    let granularity = 2;
+
+    while (steps.length > prefix) {
+        let suffix = steps.length - prefix;
+        let parts = Math.min(granularity, suffix);
+        let reduced = false;
+
+        for (let part = 0; part < parts; part++) {
+            let start = prefix + Math.floor(part * suffix / parts);
+            let end = prefix + Math.floor((part + 1) * suffix / parts);
+            let next = steps.toSpliced(start, end - start);
+            let key = JSON.stringify(next);
+            if (tried.has(key))
+                continue;
+
+            tried.add(key);
+            let candidate = await attempt(next, true);
+            if (candidate && sameFailure(failure, candidate)) {
+                failure = candidate;
+                steps = candidate.trace.steps;
+                granularity = Math.max(parts - 1, 2);
+                reduced = true;
+                break;
+            }
+        }
+
+        if (!reduced) {
+            if (parts >= suffix)
+                break;
+
+            granularity = Math.min(suffix, parts * 2);
         }
     }
     return failure;
