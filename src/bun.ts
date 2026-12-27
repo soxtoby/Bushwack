@@ -13,16 +13,29 @@ interface PooledTab extends Tab {
     /** Identifies the options its browser was launched with. */
     readonly launchKey: string;
     readonly stopped: boolean;
+    /** Whether this tab can sit idle without keeping the process alive. */
+    readonly unrefable?: boolean;
+    setIdle?(idle: boolean): void;
 }
 
-// An open tab keeps the process running, so an idle one is only kept long enough for the next run to pick it up.
-const idleTimeoutMs = 500;
+// A local WebView keeps Bun's event loop alive, so it is closed shortly after going idle.
+// Unref'd worker tabs do not hold the process open and can stay warm much longer between tests.
+const localIdleTimeoutMs = 500;
+const workerIdleTimeoutMs = 5000;
 
 let idleTabs = new Map<PooledTab, ReturnType<typeof setTimeout>>();
 // Bun shares a Chrome profile across WebViews in one process, even across drivers.
 let hasLocalTab = false;
 // Bun keeps using the browser it launched for the first WebView in a process, whatever later ones ask for.
 let localLaunchKey: string | undefined;
+
+process.on("beforeExit", () => {
+    for (let [tab, timer] of Array.from(idleTabs)) {
+        clearTimeout(timer);
+        idleTabs.delete(tab);
+        void tab.close();
+    }
+});
 
 export function webview({ args = [] }: WebViewOptions = {}): Driver {
     return {
@@ -45,15 +58,20 @@ function takeIdleTab(launchKey: string) {
     if (tab) {
         clearTimeout(idleTabs.get(tab));
         idleTabs.delete(tab);
+        tab.setIdle?.(false);
     }
     return tab;
 }
 
 function keepIdle(tab: PooledTab) {
-    idleTabs.set(tab, setTimeout(() => {
+    tab.setIdle?.(true);
+    let timer = setTimeout(() => {
         idleTabs.delete(tab);
         void tab.close();
-    }, idleTimeoutMs));
+    }, tab.unrefable ? workerIdleTimeoutMs : localIdleTimeoutMs);
+    if (tab.unrefable)
+        timer.unref();
+    idleTabs.set(tab, timer);
 }
 
 async function createTab(args: readonly string[]): Promise<PooledTab> {
@@ -106,8 +124,15 @@ function subprocess(args: readonly string[]): PooledTab {
 
     return {
         launchKey: JSON.stringify(args),
+        unrefable: true,
         get stopped() {
             return stopped;
+        },
+        setIdle(idle) {
+            let toggle: "ref" | "unref" = idle ? "unref" : "ref";
+            worker[toggle]();
+            (worker.stdin as { ref?: () => void; unref?: () => void })[toggle]?.();
+            (worker.stdout as { ref?: () => void; unref?: () => void })[toggle]?.();
         },
         open: (...args) => call("open", ...args),
         read: (...args) => call("read", ...args),
