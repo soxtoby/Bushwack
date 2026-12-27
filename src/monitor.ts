@@ -25,6 +25,7 @@ export class Monitor {
     private expected: Condition[];
     private changed: Set<Condition>;
     private lastActionMs = 0;
+    private stepsBeforeLastAction = 0;
 
     constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         this.watch.locators = [...locators];
@@ -63,6 +64,7 @@ export class Monitor {
 
     action(action: Action, trigger: { matches: number[]; timeMs: number }) {
         this.lastActionMs = trigger.timeMs;
+        this.stepsBeforeLastAction = this.performed.length - 1;
         this.changed.clear();
         this.noteFalseExpectations();
         for (let { name: ruleName, formula } of this.rules) {
@@ -144,13 +146,18 @@ export class Monitor {
             return false;
 
         if (typeof condition == "function")
-            return condition(this.latest, this.performed);
+            return condition(this.latest, this.stepsBefore(this.latest));
 
         let sampled = this.latest.values[this.watch.conditions.indexOf(condition)];
         if (condition.kind == "value")
             return sampled == (typeof condition.value == "function" ? condition.value() : condition.value);
 
         return !!sampled;
+    }
+
+    /** The page can change just before an action and only be read after it. */
+    private stepsBefore(state: State) {
+        return state.timeMs <= this.lastActionMs ? this.performed.slice(0, this.stepsBeforeLastAction) : this.performed;
     }
 
     private noteFalseExpectations() {

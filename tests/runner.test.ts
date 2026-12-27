@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
 import {
-    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, eventually, expectState, expectVisible, Failure,
+    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Observation, eventually, expectState, expectVisible, Failure,
     field, fill, hidden, noFailedRequests, press, requestsExcept, type Result, rule, settled, text
 } from "bushwack";
 
@@ -58,6 +58,23 @@ describe("an expectation", () => {
         let result = await sut.run([go, go, go, expectVisible(text("Saved"))]);
 
         expect(expectationsThatWaited(result)).toEqual([true]);
+    });
+});
+
+describe("a predicate", () => {
+    test("is given the steps that had been taken when the page looked that way", async () => {
+        let seen: [string, number][] = [];
+        let driver = fakeDriver({ act: page => setTimeout(() => page.text = "Saved") });
+        let sut = browser({
+            driver, url: "http://app.test/",
+            // The page changes after the first action was read, but before the second happens.
+            resolve: action => Bun.sleep(20).then(() => action),
+            rules: [rule("Records", always((state, steps) => !!seen.push([state.text, steps.length])))]
+        });
+
+        await sut.run([go, go]);
+
+        expect(seen).toEqual([["Start", 0], ["Saved", 1]]);
     });
 });
 
@@ -315,6 +332,7 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
         async connect() {
             let page: FakePage = { text: "Start", diagnostics: [], pending: false, animating: false, ...structuredClone(opening) };
             let observedText: string | undefined;
+            let observations: Observation[] = [];
             let conditions: Condition<unknown>[] = [];
 
             return {
@@ -323,15 +341,14 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
                 },
                 async read(discovering) {
                     let controls = discovering ? discover(page) : [];
-                    let values = conditions.map(({ kind, target }) => page.text.includes(target.value) == (kind == "visible"));
-                    let observations = page.text == observedText ? [] : [{ url: "http://app.test/", text: page.text, timeMs: performance.timeOrigin + performance.now(), values }];
-                    observedText = page.text;
-                    return { observations, diagnostics: page.diagnostics.splice(0), pending: page.pending, animating: page.animating, controls };
+                    sample();
+                    return { observations: observations.splice(0), diagnostics: page.diagnostics.splice(0), pending: page.pending, animating: page.animating, controls };
                 },
                 async perform(action) {
                     if (action.target.options?.name == "Gone")
                         return null;
 
+                    sample();
                     let trigger = { timeMs: performance.timeOrigin + performance.now(), matches: [] };
                     act(page, action);
                     return trigger;
@@ -341,6 +358,13 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
                 screenshot: async () => page.text,
                 async close() {}
             };
+
+            function sample() {
+                let values = conditions.map(({ kind, target }) => page.text.includes(target.value) == (kind == "visible"));
+                if (page.text != observedText)
+                    observations.push({ url: "http://app.test/", text: page.text, timeMs: performance.timeOrigin + performance.now(), values });
+                observedText = page.text;
+            }
         }
     };
 }
