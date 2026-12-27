@@ -7,6 +7,9 @@ import type { Control, Observation, Session, Watch } from "./driver.js";
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
 
 let instrumentation = await loadInstrumentation();
+// Bun shares one Chrome profile across every WebView in a process, so track dirty origins process-wide.
+let dirtyOrigins = new Set<string>();
+let dirtyFrameOrigins = new Set<string>();
 
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
 export interface Tab extends Session {
@@ -23,6 +26,9 @@ export function createTab(args: readonly string[]): Tab {
     let view: WebView | undefined;
     let left: Promise<boolean> | undefined;
     let watchScriptId: string | undefined;
+    let watchSource: string | undefined;
+    let blockedKey: string | undefined;
+    let pageOrigin = "";
 
     return {
         async open(url, watch, allowedOrigins) {
@@ -30,6 +36,7 @@ export function createTab(args: readonly string[]): Tab {
                 view.close();
                 view = undefined;
             }
+            let reused = !!view;
             view ??= await createView();
             left = undefined;
             diagnostics = [];
@@ -37,13 +44,19 @@ export function createTab(args: readonly string[]): Tab {
             pending.clear();
             requestUrls.clear();
 
-            let origins = [new URL(url).origin, ...allowedOrigins];
-            await clearState(view, origins);
-            await view.cdp("Network.setBlockedURLs", {
-                urlPatterns: [...origins.map(origin => ({ urlPattern: origin + "/*", block: false })), { urlPattern: "*://*:*/*", block: true }]
-            });
+            pageOrigin = new URL(url).origin;
+            let origins = [pageOrigin, ...allowedOrigins];
+            await clearState(view, reused);
+            let nextBlockedKey = JSON.stringify(origins);
+            if (nextBlockedKey != blockedKey) {
+                await view.cdp("Network.setBlockedURLs", {
+                    urlPatterns: [...origins.map(origin => ({ urlPattern: origin + "/*", block: false })), { urlPattern: "*://*:*/*", block: true }]
+                });
+                blockedKey = nextBlockedKey;
+            }
             await replaceWatch(view, watch);
 
+            dirtyOrigins.add(pageOrigin);
             let { errorText } = await view.cdp<{ errorText?: string }>("Page.navigate", { url });
             if (errorText)
                 throw new Error("Could not open " + url + ": " + errorText);
@@ -91,6 +104,8 @@ export function createTab(args: readonly string[]): Tab {
         });
         watchEvents(newView);
         watchScriptId = undefined;
+        watchSource = undefined;
+        blockedKey = undefined;
 
         // Bun establishes the CDP session on the first navigation.
         await newView.navigate("about:blank");
@@ -131,20 +146,29 @@ export function createTab(args: readonly string[]): Tab {
                 diagnostics.push({ kind: "network", url, message: errorText + " " + (url ?? "") });
         });
         events.addEventListener("Network.responseReceived", event => {
-            let { status, url } = (event as MessageEvent).data.response;
+            let { type, response: { status, url } } = (event as MessageEvent).data;
+            let origin = httpOrigin(url);
+            if (origin) {
+                dirtyOrigins.add(origin);
+                if (type == "Document" && origin != pageOrigin)
+                    dirtyFrameOrigins.add(origin);
+            }
             if (status >= 400)
                 diagnostics.push({ kind: "http", url, status, message: status + " " + url });
         });
     }
 
     async function replaceWatch(currentView: WebView, watch: Watch) {
+        let source = "window.bushwackWatch=" + JSON.stringify(watch);
+        if (source == watchSource)
+            return;
+
         if (watchScriptId)
             await currentView.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: watchScriptId });
 
-        let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
-            source: "window.bushwackWatch=" + JSON.stringify(watch)
-        });
+        let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", { source });
         watchScriptId = identifier;
+        watchSource = source;
     }
 }
 
@@ -166,24 +190,41 @@ export function chromeBackend(args: readonly string[]): WebView.Backend {
 }
 
 /** Clears what the server and page scripts can store. `leavePage` clears what belongs to the tab. */
-async function clearState(view: WebView, origins: string[]) {
-    // "all" also clears Chrome's shader cache, which pages cannot read and which takes longer than everything else together.
-    let storageTypes = "cookies,file_systems,indexeddb,local_storage,service_workers,cache_storage";
-    await view.cdp("Network.clearBrowserCookies");
-    // Bun rejects a CDP call while another is pending.
-    for (let origin of origins)
-        await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes });
+async function clearState(view: WebView, resetHistory: boolean) {
+    if (dirtyOrigins.size) {
+        // "all" also clears Chrome's shader cache, which pages cannot read and which takes longer than everything else together.
+        let storageTypes = "cookies,file_systems,indexeddb,local_storage,service_workers,cache_storage";
+        let origins = Array.from(dirtyOrigins);
+        let frames = Array.from(dirtyFrameOrigins);
+        await view.cdp("Network.clearBrowserCookies");
+        // Bun rejects a CDP call while another is pending.
+        for (let origin of origins)
+            await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes });
 
-    for (let storageKey of frameStorageKeys(origins))
-        await view.cdp("Storage.clearDataForStorageKey", { storageKey, storageTypes }).catch(ignoreImpossibleKey);
+        for (let storageKey of frameStorageKeys(frames, origins))
+            await view.cdp("Storage.clearDataForStorageKey", { storageKey, storageTypes }).catch(ignoreImpossibleKey);
 
-    await view.cdp("Page.resetNavigationHistory");
+        dirtyOrigins.clear();
+        dirtyFrameOrigins.clear();
+    }
+
+    if (resetHistory)
+        await view.cdp("Page.resetNavigationHistory");
+}
+
+function httpOrigin(address: string) {
+    try {
+        let { protocol, origin } = new URL(address);
+        return protocol == "http:" || protocol == "https:" ? origin : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** Chrome keeps what a frame stores separately for each site that embeds it. */
-function frameStorageKeys(origins: string[]) {
-    return origins.flatMap(frameOrigin =>
-        origins.filter(pageOrigin => pageOrigin != frameOrigin)
+function frameStorageKeys(frameOrigins: string[], pageOrigins: string[]) {
+    return frameOrigins.flatMap(frameOrigin =>
+        pageOrigins.filter(pageOrigin => pageOrigin != frameOrigin)
             .flatMap(possibleSites)
             .map(site => frameOrigin + "/^0" + site));
 }
