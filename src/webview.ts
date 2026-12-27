@@ -3,15 +3,8 @@ import { join } from "node:path";
 import type { Action, Diagnostic } from "./api.js";
 import type { Control, Observation, Session, Watch } from "./driver.js";
 
-// Bun uses the first WebView's launch options for the whole process.
-export const chromeBackend: WebView.Backend = {
-    type: "chrome",
-    url: false,
-    // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
-    argv: process.platform == "win32"
-        ? ["--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill"]
-        : []
-};
+// Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
+const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
 
 let instrumentation = await loadInstrumentation();
 
@@ -21,7 +14,8 @@ export interface Tab extends Session {
     leave(): void;
 }
 
-export function createTab(): Tab {
+/** Opens a tab in this process's Chrome. Bun launches that once, so every tab in a process needs the same `args`. */
+export function createTab(args: readonly string[]): Tab {
     let diagnostics: Diagnostic[] = [];
     let observations: Observation[] = [];
     let pending = new Set<string>();
@@ -78,7 +72,7 @@ export function createTab(): Tab {
     async function createView() {
         let newView = new WebView({
             width: 1280, height: 900,
-            backend: chromeBackend,
+            backend: chromeBackend(args),
             console(type, ...values) {
                 if (type == "error")
                     diagnostics.push({ kind: "console", message: values.map(value => typeof value == "string" ? value : JSON.stringify(value)).join(" ") });
@@ -141,6 +135,23 @@ export function createTab(): Tab {
         });
         watchScriptId = identifier;
     }
+}
+
+export function chromeBackend(args: readonly string[]): WebView.Backend {
+    // Chrome only reads the last --disable-features, so they have to be combined.
+    let disableFeatures = "--disable-features=";
+    let disabledFeatures = [
+        ...unwantedFeatures,
+        ...args.filter(arg => arg.startsWith(disableFeatures)).map(arg => arg.slice(disableFeatures.length))
+    ];
+    return {
+        type: "chrome",
+        url: false,
+        argv: [
+            ...args.filter(arg => !arg.startsWith(disableFeatures)),
+            ...disabledFeatures.length ? [disableFeatures + disabledFeatures.join(",")] : []
+        ]
+    };
 }
 
 /** Clears what the server and page scripts can store. `leavePage` clears what belongs to the tab. */

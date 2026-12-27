@@ -341,7 +341,7 @@ test("a shared report opens the replayed failure and switches screenshots, check
     await capture(flaky.run([click(save)]));
     await report.save();
 
-    using view = new Bun.WebView({ width: 1000, height: 780, backend: chromeBackend });
+    using view = new Bun.WebView({ width: 1000, height: 780, backend: chromeBackend([]) });
     await view.navigate(pathToFileURL(report.path).href);
     expect(await view.evaluate('document.querySelector("#scenario").textContent')).toBe("Logging");
     expect(await view.evaluate('document.querySelector("#checks .failed").textContent')).toBe("✕No console errors");

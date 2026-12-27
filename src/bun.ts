@@ -4,7 +4,14 @@ import { fileURLToPath } from "node:url";
 import type { Driver } from "./driver.js";
 import type { Tab } from "./webview.js";
 
+export interface WebViewOptions {
+    /** Extra command-line options for launching the browser, such as `--no-sandbox`. */
+    args?: readonly string[];
+}
+
 interface PooledTab extends Tab {
+    /** Identifies the options its browser was launched with. */
+    readonly launchKey: string;
     readonly stopped: boolean;
 }
 
@@ -14,11 +21,13 @@ const idleTimeoutMs = 500;
 let idleTabs = new Map<PooledTab, ReturnType<typeof setTimeout>>();
 // Bun shares a Chrome profile across WebViews in one process, even across drivers.
 let hasLocalTab = false;
+// Bun keeps using the browser it launched for the first WebView in a process, whatever later ones ask for.
+let localLaunchKey: string | undefined;
 
-export function webview(): Driver {
+export function webview({ args = [] }: WebViewOptions = {}): Driver {
     return {
         async connect() {
-            let tab = takeIdleTab() ?? await createTab();
+            let tab = takeIdleTab(JSON.stringify(args)) ?? await createTab(args);
             return {
                 ...tab,
                 async close() {
@@ -31,8 +40,8 @@ export function webview(): Driver {
     };
 }
 
-function takeIdleTab() {
-    let tab = Array.from(idleTabs.keys()).find(({ stopped }) => !stopped);
+function takeIdleTab(launchKey: string) {
+    let tab = Array.from(idleTabs.keys()).find(idleTab => !idleTab.stopped && idleTab.launchKey == launchKey);
     if (tab) {
         clearTimeout(idleTabs.get(tab));
         idleTabs.delete(tab);
@@ -47,15 +56,18 @@ function keepIdle(tab: PooledTab) {
     }, idleTimeoutMs));
 }
 
-async function createTab(): Promise<PooledTab> {
-    if (!process.versions.bun || hasLocalTab)
-        return subprocess();
+async function createTab(args: readonly string[]): Promise<PooledTab> {
+    let launchKey = JSON.stringify(args);
+    if (!process.versions.bun || hasLocalTab || (localLaunchKey ?? launchKey) != launchKey)
+        return subprocess(args);
 
     hasLocalTab = true;
+    localLaunchKey = launchKey;
     let { createTab: createLocalTab } = await import("./webview.js");
-    let tab = createLocalTab();
+    let tab = createLocalTab(args);
     return {
         ...tab,
+        launchKey,
         stopped: false,
         async close() {
             hasLocalTab = false;
@@ -64,12 +76,12 @@ async function createTab(): Promise<PooledTab> {
     };
 }
 
-function subprocess(): PooledTab {
+function subprocess(args: readonly string[]): PooledTab {
     let entry = fileURLToPath(import.meta.url).endsWith(".ts") ? "./worker.ts" : "./worker.js";
     // VS Code's Bun runner sets ?wait=1 for its own process. A worker would wait for a second debugger handshake.
     let { BUN_INSPECT, ...env } = process.env;
     let executable = process.versions.bun ? process.execPath : "bun";
-    let worker = spawn(executable, [fileURLToPath(new URL(entry, import.meta.url))], {
+    let worker = spawn(executable, [fileURLToPath(new URL(entry, import.meta.url)), ...args], {
         env, windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
     });
     let lines = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
@@ -93,6 +105,7 @@ function subprocess(): PooledTab {
     }
 
     return {
+        launchKey: JSON.stringify(args),
         get stopped() {
             return stopped;
         },

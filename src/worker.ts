@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { createTab } from "./webview.js";
 
-let tab = createTab();
+let tab = createTab(process.argv.slice(2));
 try {
     for await (let line of createInterface({ input: process.stdin })) {
         try {
