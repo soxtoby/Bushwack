@@ -6,6 +6,8 @@ import type { Scenario } from "./scenario.js";
 export interface Options {
     runs?: number;
     seed?: number;
+    /** Runs up to this many cases at once. Only use when runs do not share mutable server state. */
+    concurrency?: number;
 }
 
 export interface Exploration extends Options {

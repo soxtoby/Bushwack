@@ -249,6 +249,7 @@ test("Explore booking", async () => {
 | `exclude` | Controls to leave alone |
 | `steps` | The most actions to take in each run (20 by default) |
 | `runs` | How many separate walks to take (1 by default) |
+| `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
 | `seed` | Repeats the same random choices |
 
 Exploration skips external links, downloads and file inputs. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.

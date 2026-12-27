@@ -337,6 +337,72 @@ describe("a scenario with generated parts", () => {
 
         expect(new Set(result.runs.map(({ steps }) => steps[0]!.kind))).toEqual(new Set(["press", "click"]));
     });
+
+    test("runs generated cases concurrently when concurrency is set and shrinks failures", async () => {
+        let active = 0;
+        let peak = 0;
+        let base = fakeDriver({
+            act(page, action) {
+                if (action.kind == "fill" && Number(action.value) >= 50)
+                    page.text = "Broken";
+            }
+        });
+        let driver: Driver = {
+            async connect() {
+                peak = Math.max(peak, ++active);
+                await Bun.sleep(15);
+                let session = await base.connect();
+                return {
+                    ...session,
+                    async close() {
+                        active--;
+                        await session.close();
+                    }
+                };
+            }
+        };
+        let sut = browser({ driver, url: "http://app.test/", rules: [rule("Works", always(state => state.text != "Broken"))] });
+
+        let pass = await sut.run(fc.integer({ min: 1, max: 10 }).map(n => [fill(input, String(n))]), { runs: 6, concurrency: 3, seed: 1 });
+        expect(pass.runs).toHaveLength(6);
+        expect(peak).toBe(3);
+
+        let failure = await capture(sut.run(fc.integer({ min: 1, max: 100 }).map(n => [fill(input, String(n))]), { runs: 20, concurrency: 3, seed: 42 }));
+        expect(failure.trace.steps).toEqual([fill(input, "50")]);
+    });
+
+    test("runs exploratory walks concurrently when concurrency is set", async () => {
+        let active = 0;
+        let peak = 0;
+        let base = fakeDriver({ discover: () => [{ target: button("Go"), matches: [], type: "button" }] });
+        let driver: Driver = {
+            async connect() {
+                peak = Math.max(peak, ++active);
+                await Bun.sleep(15);
+                let session = await base.connect();
+                return {
+                    ...session,
+                    async close() {
+                        active--;
+                        await session.close();
+                    }
+                };
+            }
+        };
+        let sut = browser({ driver, url: "http://app.test/" });
+
+        let result = await sut.explore({ steps: 1, runs: 6, concurrency: 3, seed: 1 });
+
+        expect(result.runs).toHaveLength(6);
+        expect(peak).toBe(3);
+    });
+
+    test("rejects invalid concurrency", async () => {
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/" });
+
+        await expect(sut.run([go], { concurrency: 0 })).rejects.toThrow("at least one");
+        await expect(sut.explore({ concurrency: 1.5 })).rejects.toThrow("at least one");
+    });
 });
 
 interface FakePage {
