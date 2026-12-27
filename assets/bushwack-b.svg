@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Bushwack</title>
+  <g transform="translate(4 4) scale(.9375)">
+    <path fill="#fff5dc" stroke="#fff5dc" stroke-width="8" stroke-linejoin="round" d="M4 0H71C101 0 115 15 115 33Q115 51 99 59C132 69 140 128 78 128H4Z"/>
+    <path fill="#003c31" d="M4 0H71C101 0 115 15 115 33Q115 51 99 59C132 69 140 128 78 128H4Z"/>
+    <path fill="#cced24" d="
+      M12 59V26Q23 31 27 46Q27 26 13 9Q34 11 41 29Q41 17 34 8Q52 10 60 24L32 37 54 46 46 54Q29 50 12 59Z
+      M13 120Q30 101 54 98Q43 105 41 113Q52 100 77 96Q68 101 66 111Q84 94 114 90Q111 108 90 117L98 104Q83 118 62 120L69 112Q58 120 43 120Z"/>
+    <path fill="#37d087" d="
+      M12 65V44L22 51Q24 41 19 32Q32 40 35 52L38 45 55 52 50 56Q27 56 12 65Z
+      M31 98Q55 85 67 67L75 84Q85 68 101 69L90 80Q101 76 113 82Q88 83 77 92L82 86Q68 87 54 94L58 90Q44 92 31 98Z
+      M94 56L103 38Q112 52 94 56Z"/>
+    <path fill="#003c31" stroke="#003c31" stroke-width="7" stroke-linejoin="round" d="M86 18L114 6 100 34Z"/>
+    <path fill="#fff5dc" d="
+      M3 86Q50 73 65 44L44 37 114 6 79 77 72 55Q55 82 3 111Z
+      M10 77Q26 63 46 62Q31 71 10 77Z"/>
+    <path fill="#cced24" stroke="#003c31" stroke-width="3" d="M70 17Q64 4 78 -1Q82 11 70 17Z"/>
+    <path fill="#37d087" stroke="#003c31" stroke-width="3" d="M108 32Q113 20 128 25Q124 36 108 32Z"/>
+  </g>
+</svg>
