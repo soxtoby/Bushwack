@@ -11,5 +11,5 @@
     },
     "noUncheckedIndexedAccess": true
   },
-  "include": ["src", "tests", "integration", "examples", "vitest.config.ts"]
+  "include": ["src", "tests", "integration", "examples", "scripts", "vitest.config.ts"]
 }

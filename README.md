@@ -56,7 +56,7 @@ To run it yourself, start the example app with `bun run example`. For a fuller t
 
 ## Install
 
-You need [Bun](https://bun.sh) 1.5 and Chrome or Chromium. Tests can run under Node, but `bun` must be on your `PATH` because it drives the browser.
+Bushwack runs on Windows, macOS and Linux. You need [Bun](https://bun.sh) 1.5 or later, and Chrome, Chromium, Edge or Brave. Tests can run under Node, but `bun` must be on your `PATH` because it drives the browser.
 
 Install Bushwack along with [fast-check](https://fast-check.dev), which generates the inputs:
 
@@ -65,6 +65,18 @@ bun add --dev bushwack fast-check@5
 ```
 
 Bushwack is an ES module.
+
+### Choose or configure the browser
+
+Bushwack finds an installed browser by itself. To use a different one, set the `BUN_CHROME_PATH` environment variable to its path.
+
+To launch it with extra command-line options, pass them to `webview`. For example, Chrome needs `--no-sandbox` to run as root, which is common in Docker:
+
+```ts
+webview({ args: ["--no-sandbox"] })
+```
+
+Only turn the sandbox off for pages you trust.
 
 ## Script a scenario
 
@@ -335,6 +347,7 @@ Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclu
 
 ## Good to know
 
+- Bushwack drives the browser with [Bun's WebView](https://bun.sh/docs/runtime/webview), which is still experimental. If a new Bun version causes trouble, go back to the previous one and [report it](https://github.com/soxtoby/Bushwack/issues).
 - Text that appears and disappears very quickly can be missed.
 - A seed repeats the generated choices, but page timing can still change what exploration finds. Use the replay line to repeat a failure.
 - Tests running at the same time each get their own Chrome. Limit how many run at once if your machine struggles.
@@ -345,9 +358,16 @@ Run `bun install` once.
 
 | Command | Purpose |
 | --- | --- |
+| `bun run verify` | Run every check below, as CI does |
 | `bun check` | Typecheck the library, tests and examples |
 | `bun run test` | Run all the tests under Bun |
 | `bun test tests/runner.test.ts` | Run only the tests that don't need a browser |
 | `bun run test:node` | Test under Node with Vitest |
 | `bun run test:package` | Test the packed library from a temporary project |
 | `bun test:example:verify` | Test the [ferry example](examples/ferry/scenarios.ts) |
+
+Releases are described in [AGENTS.md](AGENTS.md#releasing).
+
+## License
+
+[MIT](LICENSE). The published package also includes code from other projects, whose licenses are in `dist/third-party-licenses.txt`.
