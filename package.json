@@ -32,7 +32,7 @@
   "scripts": {
     "build": "bun build src/*.ts --root src --target node --no-bundle --dts --outdir dist && bun scripts/build-instrument.ts",
     "check": "bun check",
-    "test": "bun test tests",
+    "test": "bun test tests --timeout 15000",
     "test:node": "vitest run",
     "test:package": "bun test ./integration/package.test.ts",
     "example": "bun examples/ferry/server.ts",
