@@ -160,10 +160,12 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
     let lastActiveMs = 0;
+    let pending = false;
     let animating = false;
     let actionFinished = false;
     let checksPassed = false;
     let failedCheck: { error: unknown; activeMs: number } | undefined;
+    let hasRules = (config.rules?.length ?? 0) > 0;
     let page: Page = {
         read: (callback, argument) => session.evaluate("(" + callback + ")(" + JSON.stringify(argument) + ")") as Promise<any>
     };
@@ -177,9 +179,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         for (let index = 0; exploring && index < choices.length; index++)
             exploring = await explore(choices[index]!);
 
-        do
-            await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
-        while (monitor.waiting);
+        if (monitor.waiting || pending || animating || hasRules && !(actionFinished && checksPassed)) {
+            do
+                await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
+            while (monitor.waiting);
+        }
     } catch (error) {
         // A failed request or logged error usually explains what went wrong after it, so one still waiting to be judged is reported first.
         monitor.judgeDiagnostics();
@@ -311,10 +315,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         frame.diagnostics.push(...reading.diagnostics);
         frame.observations += reading.observations.length;
         frame.url = reading.observations.at(-1)?.url ?? monitor.latest?.url;
+        pending = reading.pending;
         animating = reading.animating;
         if (isChanging(reading))
             lastActiveMs = Date.now();
-        if (reading.observations.length)
+        if (reading.observations.length || reading.diagnostics.length)
             checksPassed = false;
 
         monitor.observe(reading);
