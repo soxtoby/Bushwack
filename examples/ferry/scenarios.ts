@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { after, browser, button, click, disabled, eventually, expectVisible, field, fill, htmlReport, rule, type Rule, role, text, type Trace, visible, when } from "bushwack";
+import { after, browser, button, click, type Config, disabled, eventually, expectVisible, field, fill, htmlReport, rule, type Rule, role, text, type Trace, visible, when } from "bushwack";
 import { webview } from "bushwack/bun";
 import { childFareBug, groups, sharedRules } from "./fares.js";
 import { serveFerry } from "./server.js";
@@ -18,8 +18,8 @@ let bookingRules = [
     rule("Booking is confirmed within two seconds", after(click(book), eventually(visible(confirmed)).within(2000)))
 ];
 
-export function familyBooking() {
-    let ui = ferry("Family booking", { rules: bookingRules });
+export function familyBooking(capture?: Config["capture"]) {
+    let ui = ferry("Family booking", { rules: bookingRules, capture });
 
     return ui.run([
         click(button("11:30 am")),
@@ -36,14 +36,14 @@ export function familyBooking() {
     ]);
 }
 
-export function passengerGroups() {
-    let ui = ferry("Passenger fares");
+export function passengerGroups(capture?: Config["capture"]) {
+    let ui = ferry("Passenger fares", { capture });
 
     return ui.run(groups(), { runs: 5, seed: 7 });
 }
 
-export function exploreDepartures() {
-    let ui = ferry("Explore departures");
+export function exploreDepartures(capture?: Config["capture"]) {
+    let ui = ferry("Explore departures", { capture });
 
     return ui.explore({
         setup: [click(button("2:00 pm"))],
@@ -53,24 +53,24 @@ export function exploreDepartures() {
     });
 }
 
-export function checkChildFares() {
-    return ferry("Child fare overcharge", { query: childFareBug }).run(groups(), { seed: 13 });
+export function checkChildFares(capture?: Config["capture"]) {
+    return ferry("Child fare overcharge", { query: childFareBug, capture }).run(groups(), { seed: 13 });
 }
 
-export function replayBug(trace: Trace) {
-    return ferry("Replay with bug", { query: childFareBug }).replay(trace);
+export function replayBug(trace: Trace, capture?: Config["capture"]) {
+    return ferry("Replay with bug", { query: childFareBug, capture }).replay(trace);
 }
 
-export function replayFix(trace: Trace) {
-    return ferry("Replay after fix").replay(trace);
+export function replayFix(trace: Trace, capture?: Config["capture"]) {
+    return ferry("Replay after fix", { capture }).replay(trace);
 }
 
-function ferry(name: string, { query = "", rules = [] }: { query?: string; rules?: readonly Rule[] } = {}) {
+function ferry(name: string, { query = "", rules = [], capture }: { query?: string; rules?: readonly Rule[]; capture?: Config["capture"] } = {}) {
     return browser({
         driver: webview(),
         url: server.url.href + query,
         rules: [...sharedRules, ...rules],
         report: report.scenario(name),
-        capture: "always"
+        capture
     });
 }
