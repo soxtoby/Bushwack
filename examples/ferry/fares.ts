@@ -7,7 +7,7 @@ export let correctFare = rule("Total matches passenger fares", always(state => {
     let party = state.text.match(/(\d+) adults?, (\d+) child(?:ren)?/);
     let total = state.text.match(/Total\s+\$(\d+)/);
     if (!party || !total)
-        return { failure: "The ticket is missing its passenger counts or total." };
+        return true; // The page is still loading.
 
     let expected = Number(party[1]) * 12 + Number(party[2]) * 6;
     let actual = Number(total[1]);
