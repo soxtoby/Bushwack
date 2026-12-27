@@ -124,6 +124,11 @@ function prepare(action: Action) {
 
 function controls(): Control[] {
     let selector = "button,a[href],input,textarea,select,summary,[role],[tabindex='0']";
+    let watched = window.bushwackWatch.locators.map(locator => new Set(query(locator)));
+    let roles = new Map<string, Map<string, HTMLElement[]>>();
+    let names = new WeakMap<HTMLElement, string>();
+    let labels: Map<string, Set<HTMLElement>> | undefined;
+
     return Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap(element => {
         if (!isVisible(element) || isDisabled(element) || element.closest("[inert]"))
             return [];
@@ -138,23 +143,39 @@ function controls(): Control[] {
         if (!input && !element.matches("button,a,select,summary,[tabindex='0'],[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=radio]"))
             return [];
 
-        let target = candidateLocators(element, input).find(candidate => {
-            let found = query(candidate).filter(isVisible);
-            return found.length == 1 && found[0] == element;
-        });
+        let target = candidateLocators(element, names, input).find(candidate => matchesUniquely(element, candidate));
         if (!target)
             return [];
 
         let options = element instanceof HTMLSelectElement
             ? Array.from(element.options).filter(o => !o.disabled).map(o => o.value)
             : undefined;
-        return [{ target, type: input?.type ?? "click", matches: matches(element), options }];
+        return [{
+            target,
+            type: input?.type ?? "click",
+            matches: watched.flatMap((set, index) => set.has(element) ? [index] : []),
+            options
+        }];
     });
+
+    function matchesUniquely(element: HTMLElement, candidate: Locator) {
+        if (candidate.by == "role") {
+            let group = roleIndex(roles, names, candidate.value).get(candidate.options?.name ?? "");
+            return group?.length == 1 && group[0] == element;
+        }
+        if (candidate.by == "label") {
+            labels ??= buildLabelIndex();
+            let group = labels.get(normalize(candidate.value));
+            return group?.size == 1 && group.has(element);
+        }
+        let found = query(candidate).filter(isVisible);
+        return found.length == 1 && found[0] == element;
+    }
 }
 
-function candidateLocators(element: HTMLElement, input?: HTMLInputElement | HTMLTextAreaElement): Locator[] {
+function candidateLocators(element: HTMLElement, names: WeakMap<HTMLElement, string>, input?: HTMLInputElement | HTMLTextAreaElement): Locator[] {
     let role = getRole(element);
-    let accessibleName = computeAccessibleName(element);
+    let accessibleName = accessibleNameOf(names, element);
     let label = input?.labels?.[0]?.innerText.trim();
 
     return [
@@ -164,6 +185,114 @@ function candidateLocators(element: HTMLElement, input?: HTMLInputElement | HTML
         ...(input && accessibleName ? [{ by: "label", value: accessibleName } as const] : []),
         ...(role ? [] : [{ by: "text", value: element.innerText.trim() } as const])
     ];
+}
+
+function accessibleNameOf(names: WeakMap<HTMLElement, string>, element: HTMLElement) {
+    let name = names.get(element);
+    if (name == null) {
+        name = computeAccessibleName(element);
+        names.set(element, name);
+    }
+    return name;
+}
+
+function roleIndex(cache: Map<string, Map<string, HTMLElement[]>>, names: WeakMap<HTMLElement, string>, role: string) {
+    let index = cache.get(role);
+    if (!index) {
+        index = new Map();
+        for (let element of within(document.body).queryAllByRole(role)) {
+            if (!isVisible(element))
+                continue;
+
+            let name = accessibleNameOf(names, element);
+            let group = index.get(name);
+            if (group)
+                group.push(element);
+            else
+                index.set(name, [element]);
+        }
+        cache.set(role, index);
+    }
+    return index;
+}
+
+function buildLabelIndex() {
+    let index = new Map<string, Set<HTMLElement>>();
+    let add = (text: string, element: HTMLElement) => {
+        let key = normalize(text);
+        let group = index.get(key);
+        if (group)
+            group.add(element);
+        else
+            index.set(key, new Set([element]));
+    };
+    let addLabelCombinations = (element: HTMLElement, values: string[]) => {
+        if (!values.length)
+            return;
+
+        add(values.join(" "), element);
+        if (values.length > 1) {
+            for (let i = 0; i < values.length; i++) {
+                add(values[i]!, element);
+                let rest = values.toSpliced(i, 1);
+                if (rest.length > 1)
+                    add(rest.join(" "), element);
+            }
+        }
+    };
+
+    let formControlSelector = "button,input,meter,output,progress,select,textarea";
+    let labelled = new Set<HTMLElement>();
+    for (let label of document.body.querySelectorAll<HTMLLabelElement>("label")) {
+        let content = labelContent(label);
+        let nested = label.querySelector<HTMLElement>(formControlSelector);
+        if (nested && isVisible(nested))
+            add(content, nested);
+        if (label.control instanceof HTMLElement && isVisible(label.control))
+            labelled.add(label.control);
+    }
+    for (let element of labelled) {
+        let elementLabels = (element as HTMLInputElement).labels;
+        if (elementLabels?.length)
+            addLabelCombinations(element, Array.from(elementLabels, labelContent).filter(Boolean));
+    }
+    for (let element of document.body.querySelectorAll<HTMLElement>("[aria-labelledby]")) {
+        if (!isVisible(element))
+            continue;
+
+        let ids = element.getAttribute("aria-labelledby")!.split(" ");
+        let values = ids.map(id => {
+            let source = document.body.querySelector<HTMLElement>('[id="' + CSS.escape(id) + '"]');
+            return source ? labelContent(source) : "";
+        }).filter(Boolean);
+        addLabelCombinations(element, values);
+    }
+    for (let element of document.body.querySelectorAll<HTMLElement>("[aria-label]")) {
+        if (isVisible(element))
+            add(element.getAttribute("aria-label")!, element);
+    }
+    return index;
+}
+
+function labelContent(element: HTMLElement): string {
+    if (element.tagName == "LABEL")
+        return labelText(element);
+
+    return (element as HTMLInputElement).value || element.textContent || "";
+}
+
+function labelText(node: Node): string {
+    if (/^(BUTTON|METER|OUTPUT|PROGRESS|SELECT|TEXTAREA|INPUT)$/.test(node.nodeName))
+        return "";
+
+    if (node.nodeType == Node.TEXT_NODE)
+        return node.textContent ?? "";
+
+    return Array.from(node.childNodes, labelText).join("");
+}
+
+function normalize(value: string) {
+    return value.trim().replace(/\s+/g, " ");
 }
 
 function matches(element: HTMLElement) {
