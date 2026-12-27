@@ -18,59 +18,38 @@ let bookingRules = [
     rule("Booking is confirmed within two seconds", after(click(book), eventually(visible(confirmed)).within(2000)))
 ];
 
-export function familyBooking(capture?: Config["capture"]) {
-    let ui = ferry("Family booking", { rules: bookingRules, capture });
-
-    return ui.run([
-        click(button("11:30 am")),
-        click(button("Add adult")),
-        click(button("Add child")),
-        expectVisible(text("$30")),
-        fill(passenger, "Sam Lee"),
-        click(book),
-        expectVisible(confirmed),
-        expectVisible(text("11:30 am · 2 adults, 1 child")),
-        click(button("Book another trip")),
-        expectVisible(text("9:00 am · 1 adult, 0 children")),
-        expectVisible(text("$12"))
-    ]);
-}
-
-export function passengerGroups(capture?: Config["capture"]) {
-    let ui = ferry("Passenger fares", { capture });
-
-    return ui.run(groups(), { runs: 5, seed: 7 });
-}
-
-export function exploreDepartures(capture?: Config["capture"]) {
-    let ui = ferry("Explore departures", { capture });
-
-    return ui.explore({
-        setup: [click(button("2:00 pm"))],
-        inputs: [[passenger, fc.constantFrom("Sam Lee", "Jo Chen")]],
-        exclude: [book],
-        runs: 2, steps: 10, seed: 42
-    });
-}
-
-export function checkChildFares(capture?: Config["capture"]) {
-    return ferry("Child fare overcharge", { query: childFareBug, capture }).run(groups(), { seed: 13 });
-}
-
-export function replayBug(trace: Trace, capture?: Config["capture"]) {
-    return ferry("Replay with bug", { query: childFareBug, capture }).replay(trace);
-}
-
-export function replayFix(trace: Trace, capture?: Config["capture"]) {
-    return ferry("Replay after fix", { capture }).replay(trace);
-}
-
-function ferry(name: string, { query = "", rules = [], capture }: { query?: string; rules?: readonly Rule[]; capture?: Config["capture"] } = {}) {
-    return browser({
+export function ferryScenarios(capture?: Config["capture"]) {
+    let ferry = (name: string, { query = "", rules = [] }: { query?: string; rules?: readonly Rule[] } = {}) => browser({
         driver: webview(),
         url: server.url.href + query,
         rules: [...sharedRules, ...rules],
         report: report.scenario(name),
         capture
     });
+
+    return {
+        familyBooking: () => ferry("Family booking", { rules: bookingRules }).run([
+            click(button("11:30 am")),
+            click(button("Add adult")),
+            click(button("Add child")),
+            expectVisible(text("$30")),
+            fill(passenger, "Sam Lee"),
+            click(book),
+            expectVisible(confirmed),
+            expectVisible(text("11:30 am · 2 adults, 1 child")),
+            click(button("Book another trip")),
+            expectVisible(text("9:00 am · 1 adult, 0 children")),
+            expectVisible(text("$12"))
+        ]),
+        passengerGroups: () => ferry("Passenger fares").run(groups(), { runs: 5, seed: 7 }),
+        exploreDepartures: () => ferry("Explore departures").explore({
+            setup: [click(button("2:00 pm"))],
+            inputs: [[passenger, fc.constantFrom("Sam Lee", "Jo Chen")]],
+            exclude: [book],
+            runs: 2, steps: 10, seed: 42
+        }),
+        checkChildFares: () => ferry("Child fare overcharge", { query: childFareBug }).run(groups(), { seed: 13 }),
+        replayBug: (trace: Trace) => ferry("Replay with bug", { query: childFareBug }).replay(trace),
+        replayFix: (trace: Trace) => ferry("Replay after fix").replay(trace)
+    };
 }

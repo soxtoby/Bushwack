@@ -13,8 +13,7 @@ interface PooledTab extends Tab {
     /** Identifies the options its browser was launched with. */
     readonly launchKey: string;
     readonly stopped: boolean;
-    /** Whether this tab can sit idle without keeping the process alive. */
-    readonly unrefable?: boolean;
+    /** Present on worker tabs, which can be unref'd while idle without holding the process open. */
     setIdle?(idle: boolean): void;
 }
 
@@ -64,12 +63,13 @@ function takeIdleTab(launchKey: string) {
 }
 
 function keepIdle(tab: PooledTab) {
+    let isWorker = !!tab.setIdle;
     tab.setIdle?.(true);
     let timer = setTimeout(() => {
         idleTabs.delete(tab);
         void tab.close();
-    }, tab.unrefable ? workerIdleTimeoutMs : localIdleTimeoutMs);
-    if (tab.unrefable)
+    }, isWorker ? workerIdleTimeoutMs : localIdleTimeoutMs);
+    if (isWorker)
         timer.unref();
     idleTabs.set(tab, timer);
 }
@@ -124,15 +124,13 @@ function subprocess(args: readonly string[]): PooledTab {
 
     return {
         launchKey: JSON.stringify(args),
-        unrefable: true,
         get stopped() {
             return stopped;
         },
         setIdle(idle) {
-            let toggle: "ref" | "unref" = idle ? "unref" : "ref";
-            worker[toggle]();
-            (worker.stdin as { ref?: () => void; unref?: () => void })[toggle]?.();
-            (worker.stdout as { ref?: () => void; unref?: () => void })[toggle]?.();
+            let handles = [worker, worker.stdin, worker.stdout] as { ref?(): void; unref?(): void }[];
+            for (let handle of handles)
+                idle ? handle.unref?.() : handle.ref?.();
         },
         open: (...args) => call("open", ...args),
         read: (...args) => call("read", ...args),

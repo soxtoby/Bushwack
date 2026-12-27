@@ -25,39 +25,46 @@ export class Monitor {
     private expected: Condition[];
     private changed: Set<Condition>;
     private conditionIndices = new Map<Condition<unknown>, number>();
-    private conditionKeys = new Map<string, number>();
     private locatorIndices = new Map<Locator, number>();
-    private locatorKeys = new Map<string, number>();
     private lastActionMs = 0;
     private stepsBeforeLastAction = 0;
 
     constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         // Keep the caller's locator prefix indices intact because explore() indexes into them by position.
         this.watch.locators = [...locators];
-        for (let [index, locator] of locators.entries())
-            this.locatorKeys.set(JSON.stringify(locator), index);
+        let conditionKeys = new Map<string, number>();
+        let locatorKeys = new Map(locators.map((locator, index) => [JSON.stringify(locator), index]));
+        let registerCondition = (predicate: Predicate<unknown>) => {
+            if (typeof predicate != "function")
+                intern(this.watch.conditions, conditionKeys, this.conditionIndices, predicate, JSON.stringify({ kind: predicate.kind, target: predicate.target }));
+        };
+        let registerRequirement = (requirement: Requirement) => {
+            registerCondition(requirement.condition);
+            if (requirement.kind == "until")
+                registerCondition(requirement.end);
+        };
 
         for (let { name: ruleName, formula } of rules) {
             this.hits[ruleName] = 0;
             if (formula.kind == "after") {
-                this.registerLocator(formula.action.target);
-                this.registerRequirement(formula.then);
+                intern(this.watch.locators, locatorKeys, this.locatorIndices, formula.action.target, JSON.stringify(formula.action.target));
+                registerRequirement(formula.then);
             } else if (formula.kind == "when") {
-                this.register(formula.condition);
+                registerCondition(formula.condition);
                 if (isRequirement(formula.then))
-                    this.registerRequirement(formula.then);
+                    registerRequirement(formula.then);
                 else
-                    this.register(formula.then);
+                    registerCondition(formula.then);
             } else if (isRequirement(formula)) {
-                this.registerRequirement(formula);
+                registerRequirement(formula);
             } else if (formula.kind == "always" || formula.kind == "never") {
-                this.register(formula.condition);
+                registerCondition(formula.condition);
             }
         }
 
         this.expected = steps.flatMap(step => step.kind == "expect" ? [step.condition] : []);
         for (let condition of this.expected)
-            this.register(condition);
+            registerCondition(condition);
         // Nothing is on screen before the page opens, so only an expected absence already holds.
         this.changed = new Set(this.expected.filter(condition => condition.kind != "hidden"));
     }
@@ -196,36 +203,6 @@ export class Monitor {
         }
     }
 
-    private registerRequirement(requirement: Requirement) {
-        this.register(requirement.condition);
-        if (requirement.kind == "until")
-            this.register(requirement.end);
-    }
-
-    private register(predicate: Predicate<unknown>) {
-        if (typeof predicate != "function") {
-            let key = JSON.stringify({ kind: predicate.kind, target: predicate.target });
-            let index = this.conditionKeys.get(key);
-            if (index == null) {
-                index = this.watch.conditions.length;
-                this.watch.conditions.push(predicate);
-                this.conditionKeys.set(key, index);
-            }
-            this.conditionIndices.set(predicate, index);
-        }
-    }
-
-    private registerLocator(locator: Locator) {
-        let key = JSON.stringify(locator);
-        let index = this.locatorKeys.get(key);
-        if (index == null) {
-            index = this.watch.locators.length;
-            this.watch.locators.push(locator);
-            this.locatorKeys.set(key, index);
-        }
-        this.locatorIndices.set(locator, index);
-    }
-
     private hit(rule: string) {
         this.hits[rule] = (this.hits[rule] ?? 0) + 1;
     }
@@ -257,6 +234,16 @@ export class Monitor {
         if (timeMs > item.deadlineMs)
             throw new Violation(item.rule, item.requirement.kind + " timed out after " + (item.deadlineMs - item.startMs) + " ms");
     }
+}
+
+function intern<T>(list: T[], keys: Map<string, number>, indices: Map<T, number>, item: T, key: string) {
+    let index = keys.get(key);
+    if (index == null) {
+        index = list.length;
+        list.push(item);
+        keys.set(key, index);
+    }
+    indices.set(item, index);
 }
 
 function explain(verdict: Verdict, detail: string) {

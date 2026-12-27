@@ -42,48 +42,13 @@ export function browser(config: Config) {
                 if (isFixed(steps))
                     return attempt(steps);
 
-                let numRuns = options.runs ?? 10;
-                let concurrency = options.concurrency ?? 1;
                 let generated = chooseSteps(steps);
-
-                if (concurrency == 1 || numRuns == 1) {
-                    let failure: Failure | undefined;
-                    let property = fc.asyncProperty(generated, async chosen => {
-                        let current = await attempt(chosen, !!failure);
-                        if (current && (!failure || sameFailure(failure, current))) {
-                            failure = current;
-                            return false;
-                        }
-                        return true;
-                    });
-                    try {
-                        await fc.assert(property, { seed, numRuns });
-                    } catch (error) {
-                        if (!failure)
-                            throw error;
-                    }
-
-                    return failure;
-                }
-
-                let cases = await fc.sample(generated, { seed, numRuns });
-                let failed: { index: number; failure: Failure } | undefined;
-                let recordFailure = (index: number, failure: Failure) => {
-                    if (!failed || index < failed.index)
-                        failed = { index, failure };
-                };
-                await runPool(cases, concurrency, async (chosen, index) => {
-                    if (failed)
-                        return;
-
-                    let current = await attempt(chosen);
-                    if (current)
-                        recordFailure(index, current);
-                });
-                if (!failed)
+                let cases = await fc.sample(generated, { seed, numRuns: options.runs ?? 10 });
+                let found = await findFailure(cases, options.concurrency ?? 1, chosen => attempt(chosen));
+                if (!found)
                     return;
 
-                let failure = failed.failure;
+                let failure = found.failure;
                 let first = true;
                 let property = fc.asyncProperty(generated, async chosen => {
                     if (first) {
@@ -98,7 +63,7 @@ export function browser(config: Config) {
                     return true;
                 });
                 try {
-                    await fc.assert(property, { seed, path: String(failed.index) });
+                    await fc.assert(property, { seed, path: String(found.index) });
                 } catch (error) {
                     if (!failure)
                         throw error;
@@ -111,23 +76,12 @@ export function browser(config: Config) {
             return suite(config, options, async (attempt, seed) => {
                 let plan = explorer(options);
                 let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
-                let concurrency = options.concurrency ?? 1;
-                let failed: { index: number; setupLength: number; failure: Failure } | undefined;
-                let recordFailure = (index: number, setupLength: number, failure: Failure) => {
-                    if (!failed || index < failed.index)
-                        failed = { index, setupLength, failure };
-                };
-                await runPool(walks, concurrency, async ([walk, setup], index) => {
-                    if (failed)
-                        return;
-
+                let found = await findFailure(walks, options.concurrency ?? 1, ([walk, setup]) => {
                     let choices = walk.map(input => (controls: Control[], url: string) => plan.choose(controls, url, input));
-                    let failure = await attempt(setup, false, plan.locators, choices);
-                    if (failure)
-                        recordFailure(index, setup.length, failure);
+                    return attempt(setup, false, plan.locators, choices);
                 });
-                if (failed)
-                    return minimize(failed.failure, failed.setupLength, attempt);
+                if (found)
+                    return minimize(found.failure, walks[found.index]![1].length, attempt);
             });
         },
         replay(trace: Trace | readonly Step[]) {
@@ -461,15 +415,22 @@ async function minimize(failure: Failure, prefix: number, attempt: Attempt) {
     return failure;
 }
 
-async function runPool<T>(items: readonly T[], concurrency: number, work: (item: T, index: number) => Promise<void>) {
+async function findFailure<T>(items: readonly T[], concurrency: number, run: (item: T) => Promise<Failure | undefined>) {
     let next = 0;
+    let failedIndex = Infinity;
+    let failure: Failure | undefined;
     let workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-        while (next < items.length) {
+        while (failedIndex == Infinity && next < items.length) {
             let index = next++;
-            await work(items[index]!, index);
+            let current = await run(items[index]!);
+            if (current && index < failedIndex) {
+                failedIndex = index;
+                failure = current;
+            }
         }
     });
     await Promise.all(workers);
+    return failure ? { index: failedIndex, failure } : undefined;
 }
 
 function sameFailure(original: Failure, candidate: Failure) {

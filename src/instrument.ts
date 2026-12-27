@@ -16,9 +16,7 @@ let active = false;
 let afterAction = false;
 let leaving = false;
 let dirty = true;
-let lastUrl = "";
-let lastReadyState = "";
-let lastFields = "";
+let lastSnapshot = "";
 let wasAnimating = false;
 window.bushwack = { read, prepare, leave };
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
@@ -66,30 +64,22 @@ function frame() {
     requestAnimationFrame(frame);
 }
 
-function needsSample(animating: boolean) {
-    let animatingChanged = animating || wasAnimating;
-    wasAnimating = animating;
-    if (dirty || animatingChanged || location.href != lastUrl || document.readyState != lastReadyState)
-        return true;
-
-    return fieldSnapshot() != lastFields;
-}
-
-function fieldSnapshot() {
-    let snapshot = "";
+function cheapSnapshot() {
+    let snapshot = location.href + "\0" + document.readyState + "\0";
     for (let element of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select"))
         snapshot += element.value + "\0" + ("checked" in element ? element.checked : "") + "\x1f";
     return snapshot;
 }
 
 function sample(force = false, animating = finiteAnimations().length > 0) {
-    if (!force && !needsSample(animating))
+    let animatingChanged = animating || wasAnimating;
+    wasAnimating = animating;
+    let snapshot = cheapSnapshot();
+    if (!force && !dirty && !animatingChanged && snapshot == lastSnapshot)
         return;
 
     dirty = false;
-    lastUrl = location.href;
-    lastReadyState = document.readyState;
-    lastFields = fieldSnapshot();
+    lastSnapshot = snapshot;
     let queried = new Map<string, HTMLElement[]>();
     let values = window.bushwackWatch.conditions.map(({ target, kind }) => {
         let key = JSON.stringify(target);
@@ -100,7 +90,7 @@ function sample(force = false, animating = finiteAnimations().length > 0) {
         }
         return evaluate(kind, elements);
     });
-    let state = { url: lastUrl, text: document.body?.innerText ?? "", values };
+    let state = { url: location.href, text: document.body?.innerText ?? "", values };
     let key = JSON.stringify(state);
     if (force || key != previous) {
         previous = key;
@@ -176,7 +166,7 @@ function controls(): Control[] {
     let watched = window.bushwackWatch.locators.map(locator => new Set(query(locator)));
     let roles = new Map<string, Map<string, HTMLElement[]>>();
     let names = new WeakMap<HTMLElement, string>();
-    let labels: Map<string, Set<HTMLElement>> | undefined;
+    let labels: Map<string, Set<HTMLElement>> | null | undefined;
 
     return Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap(element => {
         if (!isVisible(element) || isDisabled(element) || element.closest("[inert]"))
@@ -213,9 +203,12 @@ function controls(): Control[] {
             return group?.length == 1 && group[0] == element;
         }
         if (candidate.by == "label") {
-            labels ??= buildLabelIndex();
-            let group = labels.get(normalize(candidate.value));
-            return group?.size == 1 && group.has(element);
+            if (labels === undefined)
+                labels = buildLabelIndex();
+            if (labels) {
+                let group = labels.get(normalize(candidate.value));
+                return group?.size == 1 && group.has(element);
+            }
         }
         let found = query(candidate).filter(isVisible);
         return found.length == 1 && found[0] == element;
@@ -266,6 +259,9 @@ function roleIndex(cache: Map<string, Map<string, HTMLElement[]>>, names: WeakMa
 }
 
 function buildLabelIndex() {
+    if (document.body.querySelector("[aria-labelledby]"))
+        return null;
+
     let index = new Map<string, Set<HTMLElement>>();
     let add = (text: string, element: HTMLElement) => {
         let key = normalize(text);
@@ -275,59 +271,24 @@ function buildLabelIndex() {
         else
             index.set(key, new Set([element]));
     };
-    let addLabelCombinations = (element: HTMLElement, values: string[]) => {
-        if (!values.length)
-            return;
 
-        add(values.join(" "), element);
-        if (values.length > 1) {
-            for (let i = 0; i < values.length; i++) {
-                add(values[i]!, element);
-                let rest = values.toSpliced(i, 1);
-                if (rest.length > 1)
-                    add(rest.join(" "), element);
-            }
-        }
-    };
-
-    let formControlSelector = "button,input,meter,output,progress,select,textarea";
-    let labelled = new Set<HTMLElement>();
     for (let label of document.body.querySelectorAll<HTMLLabelElement>("label")) {
-        let content = labelContent(label);
-        let nested = label.querySelector<HTMLElement>(formControlSelector);
-        if (nested && isVisible(nested))
-            add(content, nested);
-        if (label.control instanceof HTMLElement && isVisible(label.control))
-            labelled.add(label.control);
-    }
-    for (let element of labelled) {
-        let elementLabels = (element as HTMLInputElement).labels;
-        if (elementLabels?.length)
-            addLabelCombinations(element, Array.from(elementLabels, labelContent).filter(Boolean));
-    }
-    for (let element of document.body.querySelectorAll<HTMLElement>("[aria-labelledby]")) {
-        if (!isVisible(element))
-            continue;
+        let content = labelText(label);
+        let control = label.control instanceof HTMLElement ? label.control : null;
+        if (control && ((control as HTMLInputElement).labels?.length ?? 0) > 1)
+            return null;
 
-        let ids = element.getAttribute("aria-labelledby")!.split(" ");
-        let values = ids.map(id => {
-            let source = document.body.querySelector<HTMLElement>('[id="' + CSS.escape(id) + '"]');
-            return source ? labelContent(source) : "";
-        }).filter(Boolean);
-        addLabelCombinations(element, values);
+        if (control && isVisible(control))
+            add(content, control);
+        let nested = label.querySelector<HTMLElement>("button,input,meter,output,progress,select,textarea");
+        if (nested && nested != control && isVisible(nested))
+            add(content, nested);
     }
     for (let element of document.body.querySelectorAll<HTMLElement>("[aria-label]")) {
         if (isVisible(element))
             add(element.getAttribute("aria-label")!, element);
     }
     return index;
-}
-
-function labelContent(element: HTMLElement): string {
-    if (element.tagName == "LABEL")
-        return labelText(element);
-
-    return (element as HTMLInputElement).value || element.textContent || "";
 }
 
 function labelText(node: Node): string {

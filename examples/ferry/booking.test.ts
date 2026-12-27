@@ -2,7 +2,9 @@ import { afterAll, expect, test } from "bun:test";
 import { pathToFileURL } from "node:url";
 import { button, click, Failure } from "bushwack";
 import { correctFare } from "./fares.js";
-import { checkChildFares, exploreDepartures, familyBooking, passengerGroups, replayBug, replayFix, report, server } from "./scenarios.js";
+import { ferryScenarios, report, server } from "./scenarios.js";
+
+let { checkChildFares, exploreDepartures, familyBooking, passengerGroups, replayBug, replayFix } = ferryScenarios();
 
 afterAll(async () => {
     server.stop(true);
