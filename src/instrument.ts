@@ -15,6 +15,11 @@ let previous: string | undefined;
 let active = false;
 let afterAction = false;
 let leaving = false;
+let dirty = true;
+let lastUrl = "";
+let lastReadyState = "";
+let lastFields = "";
+let wasAnimating = false;
 window.bushwack = { read, prepare, leave };
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
@@ -25,9 +30,10 @@ function read(discover: boolean) {
         return null;
 
     watchChanges();
-    sample(afterAction);
+    let animating = finiteAnimations().length > 0;
+    sample(afterAction, animating);
     afterAction = false;
-    return { controls: discover ? controls() : [], animating: finiteAnimations().length > 0, loading: document.readyState != "complete" };
+    return { controls: discover ? controls() : [], animating, loading: document.readyState != "complete" };
 }
 
 function leave() {
@@ -39,7 +45,18 @@ function leave() {
 function watchChanges() {
     if (!active) {
         active = true;
-        new MutationObserver(() => sample()).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+        let markAndSample = () => {
+            dirty = true;
+            sample();
+        };
+        let markDirty = () => {
+            dirty = true;
+        };
+        new MutationObserver(markAndSample).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+        for (let type of ["input", "change", "popstate", "hashchange"])
+            addEventListener(type, markAndSample, true);
+        for (let type of ["focusin", "focusout", "transitionend", "animationend", "resize", "load"])
+            addEventListener(type, markDirty, true);
         requestAnimationFrame(frame);
     }
 }
@@ -49,9 +66,41 @@ function frame() {
     requestAnimationFrame(frame);
 }
 
-function sample(force = false) {
-    let values = window.bushwackWatch.conditions.map(({ target, kind }) => evaluate(kind, query(target).filter(isVisible)));
-    let state = { url: location.href, text: document.body?.innerText ?? "", values };
+function needsSample(animating: boolean) {
+    let animatingChanged = animating || wasAnimating;
+    wasAnimating = animating;
+    if (dirty || animatingChanged || location.href != lastUrl || document.readyState != lastReadyState)
+        return true;
+
+    return fieldSnapshot() != lastFields;
+}
+
+function fieldSnapshot() {
+    let snapshot = "";
+    for (let element of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select"))
+        snapshot += element.value + "\0" + ("checked" in element ? element.checked : "") + "\x1f";
+    return snapshot;
+}
+
+function sample(force = false, animating = finiteAnimations().length > 0) {
+    if (!force && !needsSample(animating))
+        return;
+
+    dirty = false;
+    lastUrl = location.href;
+    lastReadyState = document.readyState;
+    lastFields = fieldSnapshot();
+    let queried = new Map<string, HTMLElement[]>();
+    let values = window.bushwackWatch.conditions.map(({ target, kind }) => {
+        let key = JSON.stringify(target);
+        let elements = queried.get(key);
+        if (!elements) {
+            elements = query(target).filter(isVisible);
+            queried.set(key, elements);
+        }
+        return evaluate(kind, elements);
+    });
+    let state = { url: lastUrl, text: document.body?.innerText ?? "", values };
     let key = JSON.stringify(state);
     if (force || key != previous) {
         previous = key;

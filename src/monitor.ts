@@ -24,15 +24,23 @@ export class Monitor {
     private holding = new Set<string>();
     private expected: Condition[];
     private changed: Set<Condition>;
+    private conditionIndices = new Map<Condition<unknown>, number>();
+    private conditionKeys = new Map<string, number>();
+    private locatorIndices = new Map<Locator, number>();
+    private locatorKeys = new Map<string, number>();
     private lastActionMs = 0;
     private stepsBeforeLastAction = 0;
 
     constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
+        // Keep the caller's locator prefix indices intact because explore() indexes into them by position.
         this.watch.locators = [...locators];
+        for (let [index, locator] of locators.entries())
+            this.locatorKeys.set(JSON.stringify(locator), index);
+
         for (let { name: ruleName, formula } of rules) {
             this.hits[ruleName] = 0;
             if (formula.kind == "after") {
-                this.watch.locators.push(formula.action.target);
+                this.registerLocator(formula.action.target);
                 this.registerRequirement(formula.then);
             } else if (formula.kind == "when") {
                 this.register(formula.condition);
@@ -48,7 +56,8 @@ export class Monitor {
         }
 
         this.expected = steps.flatMap(step => step.kind == "expect" ? [step.condition] : []);
-        this.watch.conditions.push(...this.expected);
+        for (let condition of this.expected)
+            this.register(condition);
         // Nothing is on screen before the page opens, so only an expected absence already holds.
         this.changed = new Set(this.expected.filter(condition => condition.kind != "hidden"));
     }
@@ -69,7 +78,7 @@ export class Monitor {
         this.noteFalseExpectations();
         for (let { name: ruleName, formula } of this.rules) {
             if (formula.kind == "after" && formula.action.kind == action.kind
-                && trigger.matches.includes(this.watch.locators.indexOf(formula.action.target))
+                && trigger.matches.includes(this.locatorIndices.get(formula.action.target)!)
                 && (formula.action.kind == "click" || action.kind != "click" && formula.action.value == action.value))
                 this.start(ruleName, formula.then, trigger.timeMs);
         }
@@ -148,7 +157,7 @@ export class Monitor {
         if (typeof condition == "function")
             return condition(this.latest, this.stepsBefore(this.latest));
 
-        let sampled = this.latest.values[this.watch.conditions.indexOf(condition)];
+        let sampled = this.latest.values[this.conditionIndices.get(condition)!];
         if (condition.kind == "value")
             return sampled == (typeof condition.value == "function" ? condition.value() : condition.value);
 
@@ -194,8 +203,27 @@ export class Monitor {
     }
 
     private register(predicate: Predicate<unknown>) {
-        if (typeof predicate != "function")
-            this.watch.conditions.push(predicate);
+        if (typeof predicate != "function") {
+            let key = JSON.stringify({ kind: predicate.kind, target: predicate.target });
+            let index = this.conditionKeys.get(key);
+            if (index == null) {
+                index = this.watch.conditions.length;
+                this.watch.conditions.push(predicate);
+                this.conditionKeys.set(key, index);
+            }
+            this.conditionIndices.set(predicate, index);
+        }
+    }
+
+    private registerLocator(locator: Locator) {
+        let key = JSON.stringify(locator);
+        let index = this.locatorKeys.get(key);
+        if (index == null) {
+            index = this.watch.locators.length;
+            this.watch.locators.push(locator);
+            this.locatorKeys.set(key, index);
+        }
+        this.locatorIndices.set(locator, index);
     }
 
     private hit(rule: string) {
