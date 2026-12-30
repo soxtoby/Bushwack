@@ -34,7 +34,9 @@ export type Navigation =
     | { kind: "reload" }
     | { kind: "back" }
     | { kind: "open"; url: string };
-export type Step = Action | Navigation | Expectation;
+/** The check is the source of a function that runs in the page, so a step read back from JSON still works. */
+export type PageExpectation = { kind: "expectPage"; description: string; check: string; argument?: unknown };
+export type Step = Action | Navigation | Expectation | PageExpectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
@@ -59,6 +61,9 @@ export let editable = (target: Locator): Condition => ({ kind: "editable", targe
 export let hasValue = <Value extends string | (() => string)>(target: Locator, value: Value): Condition<Value> => ({ kind: "value", target, value });
 export let expectState = (condition: Condition): Step => ({ kind: "expect", condition });
 export let expectVisible = (target: Locator) => expectState(visible(target));
+/** Waits until a function that runs in the page returns true. It cannot capture local variables, so pass values through the argument. The description completes "Expected ...". */
+export let expectPage = <A = undefined>(description: string, check: (argument: A) => Verdict | Promise<Verdict>, argument?: A): Step =>
+    ({ kind: "expectPage", description, check: check.toString(), argument });
 
 export interface State {
     url: string;

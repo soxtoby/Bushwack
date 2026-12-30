@@ -143,10 +143,28 @@ An action needs exactly one visible match. Use `within` when there are several.
 | `open("/settings")` | Opens another address in your app |
 | `expectVisible(target)` | Waits for the target to be visible |
 | `expectState(condition)` | Waits for any condition to hold |
+| `expectPage(description, check, argument)` | Waits for a function that runs in the page to return `true` |
 
 `reload`, `back` and `open` keep cookies and stored data, so you can check what survives. They wait for the page to finish changing and for its requests to end before leaving it. Expectations that follow are only met by the new page.
 
 The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
+
+### Wait for something the page doesn't show
+
+An app can show a change before it has stored it. Use `expectPage` to wait for something only the page's own code can see, such as before a reload that the change has to survive:
+
+```ts
+let cartHolds = (count: number) => JSON.parse(localStorage.cart ?? "[]").length == count;
+
+await ui.run([
+    click(button("Add to cart")),
+    expectPage("the cart to be stored", cartHolds, 1),
+    reload(),
+    expectVisible(text("1 item"))
+]);
+```
+
+The check runs in the browser, so it can't use variables from your test. Pass what it needs as the last argument, which has to be something JSON can hold. It can be async, and can return `{ failure: "..." }` to explain what is wrong. When a scenario fails, the replay line includes the source code of its checks, so it works without your test.
 
 ## Write rules
 

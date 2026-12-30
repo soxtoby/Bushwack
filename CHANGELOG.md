@@ -7,6 +7,7 @@
 - `concurrency` option for `run` and `explore` to execute independent runs in parallel.
 - `reload()`, `back()` and `open(address)` steps. `Step` now includes steps without a `target`, so check a step's `kind` before reading it.
 - `reloads` option for `explore` to also reload the page now and then.
+- `expectPage(description, check, argument)` step that waits for a function running in the page, such as one that looks in IndexedDB.
 - `screen` option for `webview` to set the page size and use touch, for testing phone layouts.
 
 ### Fixed

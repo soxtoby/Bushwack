@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Expectation, Locator, Navigation, Page, Rule, Step } from "./api.js";
+import type { Action, Expectation, Locator, Navigation, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
 import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
@@ -188,13 +188,13 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let failedCheck: { error: unknown; activeMs: number } | undefined;
     let hasRules = (config.rules?.length ?? 0) > 0;
     let page: Page = {
-        read: (callback, argument) => session.evaluate("(" + callback + ")(" + JSON.stringify(argument) + ")") as Promise<any>
+        read: (callback, argument) => session.evaluate(callInPage(callback.toString(), argument)) as Promise<any>
     };
 
     try {
         await open();
         for (let step of steps)
-            await (step.kind == "expect" ? expect(step) : act(step));
+            await take(step);
 
         let exploring = true;
         for (let index = 0; exploring && index < choices.length; index++)
@@ -216,6 +216,14 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await session.open(config.url, monitor.watch, config.allowedOrigins ?? []);
         await read();
         await takeScreenshot();
+    }
+
+    function take(step: Step) {
+        switch (step.kind) {
+            case "expect": return expect(step);
+            case "expectPage": return expectPage(step);
+            default: return act(step);
+        }
     }
 
     async function act(action: Action | Navigation) {
@@ -247,6 +255,41 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             () => delay(2)
         );
         await takeScreenshot();
+    }
+
+    /** A check that was false first proves that something arrived. One that already holds may only be early, so it has to last until the page is quiet. */
+    async function expectPage(step: PageExpectation) {
+        startFrame(step);
+        let deadlineMs = Date.now() + timeoutMs;
+        let changed = false;
+        let explanation = "";
+        await waitUntil(
+            async () => {
+                let verdict = await checkInPage(step, Math.max(1, deadlineMs - Date.now()));
+                let holds = verdict == true;
+                changed ||= !holds;
+                explanation = typeof verdict == "object" && verdict ? ": " + verdict.failure : "";
+                let finished = holds && (changed || isQuiet());
+                actionFinished ||= finished;
+                return finished;
+            },
+            () => "Expected " + step.description + explanation,
+            () => delay(20)
+        );
+        await takeScreenshot();
+    }
+
+    /** The page enforces the time limit because nothing else can use the browser until the check finishes. */
+    async function checkInPage({ check, argument }: PageExpectation, limitMs: number): Promise<Verdict> {
+        let script = `Promise.race([
+            (async () => ${callInPage(check, argument)})(),
+            new Promise(resolve => setTimeout(resolve, ${limitMs}, { failure: "The check did not finish" }))
+        ])`;
+        try {
+            return await session.evaluate(script) as Verdict;
+        } catch (error) {
+            return { failure: error instanceof Error ? error.message : String(error) };
+        }
     }
 
     /** Takes one exploratory step. A control can disappear between being found and being used, in which case another is chosen. */
@@ -310,9 +353,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     }
 
     /** Waits for `arrived`, then for the checks to pass. A check that fails while the page is changing may only be early, so it fails the run once the page is quiet and its animations have ended. */
-    async function waitUntil(arrived: (reading: Reading) => boolean, failure: () => string, pause: () => Promise<unknown>) {
+    async function waitUntil(arrived: (reading: Reading) => boolean | Promise<boolean>, failure: () => string, pause: () => Promise<unknown>) {
         let deadlineMs = Date.now() + timeoutMs;
-        while (!arrived(await read()) || !await passesChecks()) {
+        while (!await arrived(await read()) || !await passesChecks()) {
             if (Date.now() > deadlineMs)
                 throw failedCheck?.error ?? new Error(failure());
 
@@ -394,6 +437,10 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     }
 }
 
+function callInPage(callback: string, argument: unknown) {
+    return "(" + callback + ")(" + JSON.stringify(argument) + ")";
+}
+
 function isChanging(reading: Reading) {
     return reading.pending || reading.observations.length > 0;
 }
@@ -410,6 +457,7 @@ function describe(step?: Step) {
         case "reload": return "Reload page";
         case "back": return "Go back";
         case "open": return "Open " + step.url;
+        case "expectPage": return "Expect " + step.description;
         default: return describeTargeted(step);
     }
 }
