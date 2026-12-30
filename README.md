@@ -252,6 +252,8 @@ test("Explore booking", async () => {
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
 | `seed` | Repeats the same random choices |
 
+A run ends early if the page shows no controls it can use for 4 seconds. Change that with `timeoutMs`. To see how far each run got, check the `steps` of each entry in the returned `runs`.
+
 Exploration skips external links, downloads and file inputs. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
 
 ## When a test fails

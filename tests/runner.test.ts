@@ -92,6 +92,48 @@ describe("exploration", () => {
         expect(result.runs[0]!.frames.map(frame => frame.label)).toEqual(["Open page", "Click Go"]);
     });
 
+    test("waits for controls that appear after a quiet delay", async () => {
+        let controlsMs = Date.now() + 200;
+        let driver = fakeDriver({
+            discover: () => Date.now() < controlsMs ? [] : [{ target: button("Go"), matches: [], type: "click" }]
+        });
+        let sut = browser({ driver, url: "http://app.test/" });
+
+        let result = await sut.explore({ steps: 2 });
+
+        expect(result.runs[0]!.steps).toEqual([go, go]);
+    });
+
+    test("allows time to use a control that took a long time to appear", async () => {
+        let controlsMs = Date.now() + 250;
+        let usableMs = controlsMs + 150;
+        let driver = fakeDriver({
+            discover: () => Date.now() < controlsMs ? [] : [{ target: button(Date.now() < usableMs ? "Gone" : "Go"), matches: [], type: "click" }]
+        });
+        let sut = browser({ driver, url: "http://app.test/", timeoutMs: 300 });
+
+        let result = await sut.explore({ steps: 1 });
+
+        expect(result.runs[0]!.steps).toEqual([go]);
+    });
+
+    test("ends the walk if no controls appear in time", async () => {
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", timeoutMs: 100 });
+
+        let result = await sut.explore({ setup: [go], steps: 3 });
+
+        expect(result.runs[0]!.steps).toEqual([go]);
+    });
+
+    test("ends the walk if every control is excluded", async () => {
+        let driver = fakeDriver({ discover: () => [{ target: button("Go"), matches: [0], type: "click" }] });
+        let sut = browser({ driver, url: "http://app.test/", timeoutMs: 100 });
+
+        let result = await sut.explore({ steps: 3, exclude: [button("Go")] });
+
+        expect(result.runs[0]!.steps).toEqual([]);
+    });
+
     test("minimizes a long exploratory failure in logarithmic runs without repeating traces", async () => {
         let step = 0;
         let seen = new Set<string>();

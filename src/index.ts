@@ -239,18 +239,13 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     /** Takes one exploratory action. A control can disappear between being found and being used, in which case another is chosen. */
     async function explore(choose: Choose) {
-        let deadlineMs = Date.now() + timeoutMs;
+        let deadlineMs: number | undefined;
         let action: Action | undefined;
         let performed = false;
         do {
-            await nextFrame();
-            await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
-            let { controls, diagnostics } = await read(true);
-            if (diagnostics.length)
-                await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
-
-            action = choose(controls, monitor.latest!.url);
+            action = await findAction(choose);
             if (action) {
+                deadlineMs ??= Date.now() + timeoutMs;
                 startFrame(action);
                 performed = await perform(action, 100);
                 if (!performed && Date.now() > deadlineMs)
@@ -265,6 +260,24 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             await takeScreenshot();
 
         return performed;
+    }
+
+    /** Chooses from the controls on the page. A page can look finished while it is still loading or fading in, so one with nothing to choose is given time to show something. */
+    async function findAction(choose: Choose) {
+        let deadlineMs: number | undefined;
+        let action: Action | undefined;
+        do {
+            await nextFrame();
+            await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
+            let { controls, diagnostics } = await read(true);
+            if (diagnostics.length)
+                await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
+
+            action = choose(controls, monitor.latest!.url);
+            deadlineMs ??= Date.now() + timeoutMs;
+        } while (!action && Date.now() < deadlineMs);
+
+        return action;
     }
 
     async function perform(action: Action, waitMs: number) {

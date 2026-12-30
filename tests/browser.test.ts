@@ -394,6 +394,22 @@ describe("explore", () => {
         expect(result.runs[0]!.steps).toEqual([fill(email, "ada@example.test")]);
     });
 
+    test("waits for controls that appear after a quiet delay", async () => {
+        let sut = browser({ driver, url: url + "opening" });
+
+        let result = await sut.explore({ steps: 1 });
+
+        expect(result.runs[0]!.steps).toEqual([click(button("New recipe"))]);
+    });
+
+    test("waits for a dialog to fade in over a hidden page", async () => {
+        let sut = browser({ driver, url: url + "fade" });
+
+        let result = await sut.explore({ steps: 2 });
+
+        expect(result.runs[0]!.steps).toEqual([click(button("Delete recipe")), click(button("Confirm"))]);
+    });
+
     test("minimizes the concrete trace and replays from disk", async () => {
         let report = ".output/failure.html";
         let sut = browser({ driver, url: url + "explore", rules: [noConsoleErrors], report });
@@ -478,6 +494,18 @@ async function serve(request: Request) {
             <label>Email<input readonly></label>
             <button onclick="setTimeout(() => document.querySelector('input').readOnly=false, 100)">Unlock</button>
             <p></p>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/opening")
+        return new Response(`
+            <p>Opening recipes…</p>
+            <button hidden>New recipe</button>
+            <script>setTimeout(() => document.querySelector("button").hidden=false, 500)</script>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+
+    if (path == "/fade")
+        return new Response(`
+            <style>#dialog { animation: arrive 400ms } @keyframes arrive { from, 50% { opacity: 0 } }</style>
+            <main><button onclick="document.querySelector('main').ariaHidden=true;document.querySelector('#dialog').hidden=false">Delete recipe</button></main>
+            <div id="dialog" role="dialog" hidden><button>Confirm</button></div>`, { headers: { "content-type": "text/html" } });
 
     if (path == "/route")
         return new Response(`
