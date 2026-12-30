@@ -128,7 +128,7 @@ h1{font-size:clamp(19px,1.6vw,25px);margin:0;line-height:1.3}
 #stepName{font-weight:600}
 .controls{margin-left:auto;display:flex;border:1px solid #ccd8dd;border-radius:5px;background:white}
 .controls button{padding:2px 10px;font-size:18px}.controls button+button{border-left:1px solid #ccd8dd}
-img{width:100%;vertical-align:top;box-shadow:0 2px 10px #1d34451a}
+img{max-width:100%;vertical-align:top;box-shadow:0 2px 10px #1d34451a}
 #waited{font-size:14px}#info{font-size:13px;color:#526573;margin:10px 0 16px}
 pre{white-space:pre-wrap}a{color:#145d5b}
 @media(max-width:760px){

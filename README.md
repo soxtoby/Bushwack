@@ -78,6 +78,16 @@ webview({ args: ["--no-sandbox"] })
 
 Only turn the sandbox off for pages you trust.
 
+### Test a phone layout
+
+Pages open in a desktop-sized window. Pass `screen` to use another size, in CSS pixels:
+
+```ts
+webview({ screen: { width: 390, height: 844, touch: true } })
+```
+
+With `touch`, clicks become taps and pages are laid out as they would be in a mobile browser. The same scenario can run on both kinds of screen.
+
 ## Script a scenario
 
 Start with a path you already know. Pass `run` a list of steps:

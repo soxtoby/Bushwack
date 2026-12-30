@@ -2,11 +2,15 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Driver } from "./driver.js";
-import type { Tab } from "./webview.js";
+import type { ScreenOptions, Tab } from "./webview.js";
+
+export type { ScreenOptions };
 
 export interface WebViewOptions {
     /** Extra command-line options for launching the browser, such as `--no-sandbox`. */
     args?: readonly string[];
+    /** The size of the page in CSS pixels, and whether to use touch. Pages get a desktop window if this is left out. */
+    screen?: ScreenOptions;
 }
 
 interface PooledTab extends Tab {
@@ -36,12 +40,16 @@ process.on("beforeExit", () => {
     }
 });
 
-export function webview({ args = [] }: WebViewOptions = {}): Driver {
+export function webview({ args = [], screen }: WebViewOptions = {}): Driver {
+    if (screen && ![screen.width, screen.height].every(size => Number.isSafeInteger(size) && size > 0))
+        throw new RangeError("Expected the screen width and height to be a positive whole number of pixels");
+
     return {
         async connect() {
             let tab = takeIdleTab(JSON.stringify(args)) ?? await createTab(args);
             return {
                 ...tab,
+                open: (url, watch, allowedOrigins) => tab.open(url, watch, allowedOrigins, screen),
                 async close() {
                     tab.leave();
                     if (!tab.stopped)

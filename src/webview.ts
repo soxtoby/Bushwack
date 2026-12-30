@@ -11,8 +11,17 @@ let instrumentation = await loadInstrumentation();
 let dirtyOrigins = new Set<string>();
 let dirtyFrameOrigins = new Set<string>();
 
+export interface ScreenOptions {
+    width: number;
+    height: number;
+    /** Behaves like a phone or tablet: clicks become taps, and pages are laid out as a mobile browser would. */
+    touch?: boolean;
+}
+
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
 export interface Tab extends Session {
+    /** Every open sets the screen, so a tab does not keep the one its last session had. */
+    open(url: string, watch: Watch, allowedOrigins: readonly string[], screen?: ScreenOptions): Promise<void>;
     /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
     leave(): void;
 }
@@ -28,12 +37,13 @@ export function createTab(args: readonly string[]): Tab {
     let watchScriptId: string | undefined;
     let watchSource: string | undefined;
     let blockedKey: string | undefined;
+    let currentScreen: ScreenOptions | undefined;
     let pageOrigin = "";
     /** Counts how often the page has moved, by replacing its document or by going to another address within it. */
     let arrivals = { newDocument: 0, sameDocument: 0 };
 
     return {
-        async open(url, watch, allowedOrigins) {
+        async open(url, watch, allowedOrigins, screen) {
             if (view && !await left) {
                 view.close();
                 view = undefined;
@@ -57,6 +67,7 @@ export function createTab(args: readonly string[]): Tab {
                 blockedKey = nextBlockedKey;
             }
             await replaceWatch(view, watch);
+            await replaceScreen(view, screen);
 
             dirtyOrigins.add(pageOrigin);
             let { errorText } = await view.cdp<{ errorText?: string }>("Page.navigate", { url });
@@ -73,7 +84,7 @@ export function createTab(args: readonly string[]): Tab {
                 pending: page == null || page.loading || pending.size > 0 || view!.loading
             };
         },
-        perform: (action, waitMs) => "target" in action ? perform(view!, action, waitMs) : navigate(view!, action, waitMs, arrivals),
+        perform: (action, waitMs) => "target" in action ? perform(view!, action, waitMs, !!currentScreen?.touch) : navigate(view!, action, waitMs, arrivals),
         evaluate: script => view!.evaluate(script),
         screenshot: () => view!.screenshot({ encoding: "base64" }),
         leave() {
@@ -108,6 +119,7 @@ export function createTab(args: readonly string[]): Tab {
         watchScriptId = undefined;
         watchSource = undefined;
         blockedKey = undefined;
+        currentScreen = undefined;
 
         // Bun establishes the CDP session on the first navigation.
         await newView.navigate("about:blank");
@@ -186,6 +198,21 @@ export function createTab(args: readonly string[]): Tab {
         let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", { source });
         watchScriptId = identifier;
         watchSource = source;
+    }
+
+    async function replaceScreen(currentView: WebView, screen: ScreenOptions | undefined) {
+        if (JSON.stringify(screen) == JSON.stringify(currentScreen))
+            return;
+
+        if (screen) {
+            let { width, height, touch: mobile = false } = screen;
+            let screenOrientation = height > width ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 0 };
+            await currentView.cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile, screenOrientation });
+        } else
+            await currentView.cdp("Emulation.clearDeviceMetricsOverride");
+
+        await currentView.cdp("Emulation.setTouchEmulationEnabled", { enabled: !!screen?.touch });
+        currentScreen = screen;
     }
 }
 
@@ -372,7 +399,7 @@ function isWithinDocument(currentUrl: string, nextUrl: string) {
     return nextUrl.includes("#") && nextUrl.split("#")[0] == currentUrl.split("#")[0];
 }
 
-async function perform(view: WebView, action: Action, waitMs: number) {
+async function perform(view: WebView, action: Action, waitMs: number, touch: boolean) {
     let deadlineMs = Date.now() + waitMs;
     let target: { x: number; y: number; timeMs: number; matches: number[] } | null = null;
     do {
@@ -391,7 +418,7 @@ async function perform(view: WebView, action: Action, waitMs: number) {
         return null;
 
     if (action.kind == "click")
-        await view.click(target.x, target.y);
+        await (touch ? tap(view, target) : view.click(target.x, target.y));
     else if (action.kind == "press")
         await view.press(action.value);
     else if (action.kind == "fill") {
@@ -401,4 +428,9 @@ async function perform(view: WebView, action: Action, waitMs: number) {
             await view.press("Backspace");
     }
     return target;
+}
+
+async function tap(view: WebView, { x, y }: { x: number; y: number }) {
+    await view.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await view.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
