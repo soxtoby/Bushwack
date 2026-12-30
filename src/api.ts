@@ -29,11 +29,20 @@ export type Action =
     | { kind: "fill" | "press" | "select"; target: Locator; value: string };
 
 export type Expectation = { kind: "expect"; condition: Condition };
-export type Step = Action | Expectation;
+/** Leaves the current page the way a user would, keeping what the app has stored. */
+export type Navigation =
+    | { kind: "reload" }
+    | { kind: "back" }
+    | { kind: "open"; url: string };
+export type Step = Action | Navigation | Expectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
+export let reload = (): Navigation => ({ kind: "reload" });
+export let back = (): Navigation => ({ kind: "back" });
+/** The address can be relative to the application URL. */
+export let open = (url: string): Navigation => ({ kind: "open", url });
 
 export interface Condition<Value = string> {
     kind: "visible" | "hidden" | "disabled" | "enabled" | "readOnly" | "editable" | "value";

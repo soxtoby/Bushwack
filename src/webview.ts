@@ -1,7 +1,7 @@
 import { WebView } from "bun";
 import { join } from "node:path";
-import type { Action, Diagnostic } from "./api.js";
-import type { Control, Observation, Session, Watch } from "./driver.js";
+import type { Action, Diagnostic, Navigation } from "./api.js";
+import type { Control, Observation, Session, Trigger, Watch } from "./driver.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -29,6 +29,8 @@ export function createTab(args: readonly string[]): Tab {
     let watchSource: string | undefined;
     let blockedKey: string | undefined;
     let pageOrigin = "";
+    /** Counts how often the page has moved, by replacing its document or by going to another address within it. */
+    let arrivals = { newDocument: 0, sameDocument: 0 };
 
     return {
         async open(url, watch, allowedOrigins) {
@@ -71,7 +73,7 @@ export function createTab(args: readonly string[]): Tab {
                 pending: page == null || page.loading || pending.size > 0 || view!.loading
             };
         },
-        perform: (action, waitMs) => perform(view!, action, waitMs),
+        perform: (action, waitMs) => "target" in action ? perform(view!, action, waitMs) : navigate(view!, action, waitMs, arrivals),
         evaluate: script => view!.evaluate(script),
         screenshot: () => view!.screenshot({ encoding: "base64" }),
         leave() {
@@ -119,7 +121,7 @@ export function createTab(args: readonly string[]): Tab {
         return newView;
     }
 
-    function watchEvents(events: EventTarget) {
+    function watchEvents(events: WebView) {
         events.addEventListener("Runtime.bindingCalled", event => {
             let { name: bindingName, payload } = (event as MessageEvent).data;
             if (bindingName == "bushwackObserve")
@@ -128,6 +130,21 @@ export function createTab(args: readonly string[]): Tab {
         events.addEventListener("Runtime.exceptionThrown", event => {
             let { exceptionDetails: details } = (event as MessageEvent).data;
             diagnostics.push({ kind: "exception", message: details.exception?.description ?? details.text });
+        });
+        // Unlike the other navigation events, this also reports a document that Chrome kept from an earlier visit.
+        events.addEventListener("Runtime.executionContextsCleared", () => {
+            arrivals.newDocument++;
+            // Chrome never says what became of the requests that the last document was making.
+            pending.clear();
+        });
+        events.addEventListener("Page.navigatedWithinDocument", event => {
+            if ((event as MessageEvent).data.navigationType != "historyApi")
+                arrivals.sameDocument++;
+        });
+        // A page that asks to confirm leaving stops responding until it gets an answer.
+        events.addEventListener("Page.javascriptDialogOpening", async event => {
+            if ((event as MessageEvent).data.type == "beforeunload")
+                await events.cdp("Page.handleJavaScriptDialog", { accept: true });
         });
         events.addEventListener("Network.requestWillBeSent", event => {
             let { type, requestId, request } = (event as MessageEvent).data;
@@ -292,6 +309,67 @@ async function loadInstrumentation() {
         minify: true
     });
     return bundle.outputs[0]!.text();
+}
+
+/** Resolves once the page has moved and finished loading, or null if it does not move in time. */
+async function navigate(view: WebView, navigation: Navigation, waitMs: number, arrivals: { newDocument: number; sameDocument: number }): Promise<Trigger | null> {
+    let deadlineMs = Date.now() + waitMs;
+    let departure = await markPage(view);
+    let { newDocument, sameDocument } = arrivals;
+    let failure: Error | undefined;
+    if (navigation.kind == "reload")
+        await view.cdp("Page.reload");
+    else if (navigation.kind == "back")
+        await goBack(view);
+    else if (departure && isWithinDocument(departure.url, navigation.url))
+        await view.cdp("Page.navigate", { url: navigation.url });
+    else
+        // This resolves once the page loads. Waiting for a CDP call instead would leave no way to answer a page that asks to confirm leaving.
+        view.navigate(navigation.url).catch(error => failure = error);
+
+    while (!failure && arrivals.newDocument == newDocument && arrivals.sameDocument == sameDocument && Date.now() < deadlineMs)
+        await Bun.sleep(4);
+
+    if (!failure && arrivals.newDocument == newDocument)
+        return arrivals.sameDocument == sameDocument ? null : { timeMs: departure?.timeMs ?? Date.now(), matches: [] };
+
+    let arrival: PageMark | null = null;
+    let current: PageMark | null = null;
+    while (!failure && (!current || current.loading) && Date.now() < deadlineMs) {
+        // The new page can be about to replace itself with another.
+        current = await markPage(view).catch(() => null);
+        arrival ??= current;
+        if (!current || current.loading)
+            await Bun.sleep(4);
+    }
+    if (failure || current?.url.startsWith("chrome-error:"))
+        throw new Error("Could not load " + (navigation.kind == "open" ? navigation.url : departure?.url) + (failure ? ": " + failure.message : ""));
+
+    return arrival && { timeMs: arrival.timeMs, matches: [], newDocument: true };
+}
+
+interface PageMark {
+    timeMs: number;
+    url: string;
+    loading: boolean;
+}
+
+function markPage(view: WebView) {
+    return view.evaluate<PageMark | null>("window.bushwack?.mark() ?? null");
+}
+
+/** Bun's own `goBack` never resolves for a document that is still in memory. */
+async function goBack(view: WebView) {
+    let { currentIndex, entries } = await view.cdp<{ currentIndex: number; entries: { id: number }[] }>("Page.getNavigationHistory");
+    // The first entry is the blank page that every tab starts on.
+    if (currentIndex < 2)
+        throw new Error("There is no earlier page to go back to");
+
+    await view.cdp("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1]!.id });
+}
+
+function isWithinDocument(currentUrl: string, nextUrl: string) {
+    return nextUrl.includes("#") && nextUrl.split("#")[0] == currentUrl.split("#")[0];
 }
 
 async function perform(view: WebView, action: Action, waitMs: number) {

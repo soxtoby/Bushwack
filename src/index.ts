@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Expectation, Locator, Page, Rule, Step } from "./api.js";
+import type { Action, Expectation, Locator, Navigation, Page, Rule, Step } from "./api.js";
 import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
@@ -114,6 +114,14 @@ function toOrigin(address: string) {
     return origin;
 }
 
+function resolveAddress({ url: appUrl, allowedOrigins = [] }: Config, { url }: { url: string }): Navigation {
+    let address = new URL(url, appUrl);
+    if (![new URL(appUrl).origin, ...allowedOrigins].includes(address.origin))
+        throw new Error("Cannot open " + address.href + " because its origin is not in allowedOrigins");
+
+    return { kind: "open", url: address.href };
+}
+
 type Attempt = (steps: readonly Step[], shrinking?: boolean, locators?: Locator[], choices?: Choose[]) => Promise<Failure | undefined>;
 
 async function suite(config: Config, options: Options, run: (attempt: Attempt, seed: number) => Promise<Failure | void>): Promise<Result> {
@@ -210,10 +218,14 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await takeScreenshot();
     }
 
-    async function act(action: Action) {
+    async function act(action: Action | Navigation) {
+        // Nothing on the page shows when a user would move on, so give the last action the time that exploration would.
+        if (!("target" in action))
+            await settle();
+
         startFrame(action);
         if (!await perform(action, 3000))
-            throw new Error("No actionable match for " + JSON.stringify(action.target));
+            throw missed(action);
 
         await takeScreenshot();
     }
@@ -224,7 +236,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         startFrame(step);
         await waitUntil(
             () => {
-                let holds = !!monitor.test(condition);
+                let holds = monitor.holds(condition);
                 let proven = holds && (monitor.hasChanged(condition) || actionFinished && condition.kind != "hidden");
                 let finished = proven || holds && isQuiet();
                 actionFinished ||= finished;
@@ -249,7 +261,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 startFrame(action);
                 performed = await perform(action, 100);
                 if (!performed && Date.now() > deadlineMs)
-                    throw new Error("No actionable match for " + JSON.stringify(action.target));
+                    throw missed(action);
 
                 if (!performed)
                     discardFrame();
@@ -267,8 +279,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let deadlineMs: number | undefined;
         let action: Action | undefined;
         do {
-            await nextFrame();
-            await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
+            await settle();
             let { controls, diagnostics } = await read(true);
             if (diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
@@ -280,8 +291,15 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         return action;
     }
 
-    async function perform(action: Action, waitMs: number) {
-        let trigger = await session.perform(await config.resolve?.(action) ?? action, waitMs);
+    async function settle() {
+        await nextFrame();
+        await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
+    }
+
+    async function perform(action: Action | Navigation, waitMs: number) {
+        let trigger = "target" in action
+            ? await session.perform(await config.resolve?.(action) ?? action, waitMs)
+            : await session.perform(action.kind == "open" ? resolveAddress(config, action) : action, timeoutMs);
         if (trigger) {
             monitor.action(action, trigger);
             actionFinished = false;
@@ -380,10 +398,23 @@ function isChanging(reading: Reading) {
     return reading.pending || reading.observations.length > 0;
 }
 
+function missed(action: Action | Navigation) {
+    return new Error("target" in action ? "No actionable match for " + JSON.stringify(action.target) : "No page arrived in time");
+}
+
 function describe(step?: Step) {
     if (!step)
         return "Open page";
 
+    switch (step.kind) {
+        case "reload": return "Reload page";
+        case "back": return "Go back";
+        case "open": return "Open " + step.url;
+        default: return describeTargeted(step);
+    }
+}
+
+function describeTargeted(step: Action | Expectation) {
     let { target, value } = step.kind == "expect" ? step.condition : { ...step, value: "value" in step ? step.value : undefined };
     let verb = step.kind == "expect" ? "Expect " + step.condition.kind : step.kind[0]!.toUpperCase() + step.kind.slice(1);
     return verb + " " + (target.options?.name ?? target.value) + (value == null ? "" : " · " + value);

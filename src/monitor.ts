@@ -1,5 +1,5 @@
-import type { Action, Condition, Diagnostic, Locator, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
-import type { Observation, Reading, Watch } from "./driver.js";
+import type { Action, Condition, Diagnostic, Locator, Navigation, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
+import type { Observation, Reading, Trigger, Watch } from "./driver.js";
 
 export class Violation extends Error {
     constructor(readonly rule: string, readonly detail: string, readonly reason = detail) {
@@ -23,11 +23,12 @@ export class Monitor {
     private diagnostics: Diagnostic[] = [];
     private holding = new Set<string>();
     private expected: Condition[];
-    private changed: Set<Condition>;
+    private changed = new Set<Condition>();
     private conditionIndices = new Map<Condition<unknown>, number>();
     private locatorIndices = new Map<Locator, number>();
     private lastActionMs = 0;
     private stepsBeforeLastAction = 0;
+    private openedDocument = true;
 
     constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
         // Keep the caller's locator prefix indices intact because explore() indexes into them by position.
@@ -65,8 +66,7 @@ export class Monitor {
         this.expected = steps.flatMap(step => step.kind == "expect" ? [step.condition] : []);
         for (let condition of this.expected)
             registerCondition(condition);
-        // Nothing is on screen before the page opens, so only an expected absence already holds.
-        this.changed = new Set(this.expected.filter(condition => condition.kind != "hidden"));
+        this.forgetChanges();
     }
 
     get waiting() {
@@ -78,17 +78,14 @@ export class Monitor {
             (formula.kind == "after" || formula.kind == "when") && !this.hits[ruleName] ? [ruleName] : []);
     }
 
-    action(action: Action, trigger: { matches: number[]; timeMs: number }) {
+    action(action: Action | Navigation, trigger: Trigger) {
         this.lastActionMs = trigger.timeMs;
         this.stepsBeforeLastAction = this.performed.length - 1;
-        this.changed.clear();
+        this.openedDocument = !!trigger.newDocument;
+        this.forgetChanges();
         this.noteFalseExpectations();
-        for (let { name: ruleName, formula } of this.rules) {
-            if (formula.kind == "after" && formula.action.kind == action.kind
-                && trigger.matches.includes(this.locatorIndices.get(formula.action.target)!)
-                && (formula.action.kind == "click" || action.kind != "click" && formula.action.value == action.value))
-                this.start(ruleName, formula.then, trigger.timeMs);
-        }
+        if ("target" in action)
+            this.startAfter(action, trigger);
     }
 
     observe(reading: Reading) {
@@ -96,8 +93,8 @@ export class Monitor {
         for (let state of reading.observations) {
             let initial = !this.latest;
             this.latest = state;
-            if (state.timeMs <= this.lastActionMs)
-                this.changed.clear();
+            if (this.isBeforeLastAction(state))
+                this.forgetChanges();
             this.noteFalseExpectations();
             for (let { name: ruleName, formula } of this.rules) {
                 if (formula.kind == "always" || formula.kind == "never") {
@@ -152,6 +149,11 @@ export class Monitor {
         return this.changed.has(condition);
     }
 
+    /** Whether an expectation holds on the current page. What a page showed before another replaced it does not count. */
+    holds(condition: Condition) {
+        return !this.showsOldDocument && !!this.test(condition);
+    }
+
     checkClock(timeMs: number) {
         for (let item of this.pending)
             this.checkDeadline(item, timeMs);
@@ -173,10 +175,26 @@ export class Monitor {
 
     /** The page can change just before an action and only be read after it. */
     private stepsBefore(state: State) {
-        return state.timeMs <= this.lastActionMs ? this.performed.slice(0, this.stepsBeforeLastAction) : this.performed;
+        return this.isBeforeLastAction(state) ? this.performed.slice(0, this.stepsBeforeLastAction) : this.performed;
+    }
+
+    private isBeforeLastAction(state: State) {
+        return state.timeMs <= this.lastActionMs;
+    }
+
+    private get showsOldDocument() {
+        return this.openedDocument && !!this.latest && this.isBeforeLastAction(this.latest);
+    }
+
+    /** Nothing is on screen before a document opens, so only an expected absence already holds. */
+    private forgetChanges() {
+        this.changed = new Set(this.openedDocument ? this.expected.filter(condition => condition.kind != "hidden") : []);
     }
 
     private noteFalseExpectations() {
+        if (this.showsOldDocument)
+            return;
+
         for (let condition of this.expected) {
             if (!this.test(condition))
                 this.changed.add(condition);
@@ -205,6 +223,15 @@ export class Monitor {
 
     private hit(rule: string) {
         this.hits[rule] = (this.hits[rule] ?? 0) + 1;
+    }
+
+    private startAfter(action: Action, trigger: Trigger) {
+        for (let { name: ruleName, formula } of this.rules) {
+            if (formula.kind == "after" && formula.action.kind == action.kind
+                && trigger.matches.includes(this.locatorIndices.get(formula.action.target)!)
+                && (formula.action.kind == "click" || action.kind != "click" && formula.action.value == action.value))
+                this.start(ruleName, formula.then, trigger.timeMs);
+        }
     }
 
     private start(rule: string, requirement: Requirement, startMs: number, trigger?: Observation) {

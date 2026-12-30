@@ -7,7 +7,7 @@ declare global {
     interface Window {
         bushwackWatch: Watch;
         bushwackObserve(value: string): void;
-        bushwack: { read: typeof read; prepare: typeof prepare; leave: typeof leave };
+        bushwack: { read: typeof read; prepare: typeof prepare; mark: typeof mark; leave: typeof leave };
     }
 }
 
@@ -18,7 +18,7 @@ let leaving = false;
 let dirty = true;
 let lastSnapshot = "";
 let wasAnimating = false;
-window.bushwack = { read, prepare, leave };
+window.bushwack = { read, prepare, mark, leave };
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
@@ -32,6 +32,17 @@ function read(discover: boolean) {
     sample(afterAction, animating);
     afterAction = false;
     return { controls: discover ? controls() : [], animating, loading: document.readyState != "complete" };
+}
+
+/** Notes where a navigation starts or arrives. The next read records the screen even if it looks the same. */
+function mark() {
+    if (!document.body)
+        return null;
+
+    let timeMs = now();
+    watchChanges();
+    afterAction = true;
+    return { timeMs, url: location.href, loading: document.readyState != "complete" };
 }
 
 function leave() {

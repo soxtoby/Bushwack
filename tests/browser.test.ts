@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import {
-    after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, Failure, field, fill,
+    after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, field, fill,
     hasValue, hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, readOnly, requestsExcept, role,
     link, press, rule, select, settled, type State, type Step, text, until, visible, when, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
+import { capture } from "./capture.js";
 
 // Each overlapping session launches a separate Chrome process.
 vi.setConfig({ maxConcurrency: 2 });
@@ -425,17 +426,6 @@ describe("explore", () => {
     }, 30000);
 });
 
-async function capture(promise: Promise<unknown>) {
-    try {
-        await promise;
-    } catch (error) {
-        if (error instanceof Failure)
-            return error;
-        throw error;
-    }
-    throw new Error("Expected a failing test");
-}
-
 async function serve(request: Request) {
     let { pathname: path, search } = new URL(request.url);
     if (path == "/slow.js") {
@@ -466,7 +456,7 @@ async function serve(request: Request) {
 
     if (path == "/confirm")
         return new Response(`
-            <button onclick="document.querySelector('p').textContent='Unsaved';addEventListener('beforeunload', event => event.preventDefault())">Edit</button>
+            <button onclick="document.querySelector('p').textContent='Unsaved';window.addEventListener('beforeunload', event => event.preventDefault())">Edit</button>
             <button onclick="document.querySelector('p').textContent='Stuck';window.stop=() => { while (true); }">Stick</button>
             <p></p>`, { headers: { "content-type": "text/html" } });
 

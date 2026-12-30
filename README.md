@@ -128,8 +128,13 @@ An action needs exactly one visible match. Use `within` when there are several.
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
 | `select(target, value)` | Chooses an option by its value |
+| `reload()` | Reloads the page |
+| `back()` | Goes back, as the browser's Back button does |
+| `open("/settings")` | Opens another address in your app |
 | `expectVisible(target)` | Waits for the target to be visible |
 | `expectState(condition)` | Waits for any condition to hold |
+
+`reload`, `back` and `open` keep cookies and stored data, so you can check what survives. They wait for the page to finish changing and for its requests to end before leaving it. Expectations that follow are only met by the new page.
 
 The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
 
@@ -326,7 +331,7 @@ let ui = browser({
 });
 ```
 
-Bushwack clears what these origins store in the browser before each run, just as it does for your app. With `noFailedRequests` in your rules, a blocked request fails the test and the message names its URL.
+An `open` step can also go to these origins. Bushwack clears what they store in the browser before each run, just as it does for your app. With `noFailedRequests` in your rules, a blocked request fails the test and the message names its URL.
 
 Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclude` to keep exploration away from controls that open them.
 

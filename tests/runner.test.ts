@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
 import {
-    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Observation, eventually, expectState, expectVisible, Failure,
-    field, fill, hidden, noFailedRequests, press, requestsExcept, type Result, rule, settled, text
+    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Navigation, type Observation, eventually, expectState, expectVisible,
+    field, fill, hidden, noFailedRequests, press, reload, requestsExcept, type Result, rule, settled, text
 } from "bushwack";
+import { capture } from "./capture.js";
 
 let go = click(button("Go"));
 let refused: Diagnostic = { kind: "http", status: 400, url: "http://app.test/api/code", message: "400 http://app.test/api/code" };
@@ -58,6 +59,17 @@ describe("an expectation", () => {
         let result = await sut.run([go, go, go, expectVisible(text("Saved"))]);
 
         expect(expectationsThatWaited(result)).toEqual([true]);
+    });
+});
+
+describe("an expectation after a reload", () => {
+    test("is not met by the page it replaced", async () => {
+        // The new page never shows anything, so only the old one has the text.
+        let sut = browser({ driver: fakeDriver(), url: "http://app.test/", timeoutMs: 100 });
+
+        let result = sut.run([expectVisible(text("Start")), reload(), expectVisible(text("Start"))]);
+
+        await expect(result).rejects.toThrow('Expected {"kind":"visible"');
     });
 });
 
@@ -141,7 +153,7 @@ describe("exploration", () => {
         let driver = fakeDriver({
             discover: () => [{ target: button(++step < 16 ? "Step " + step : "Boom"), matches: [], type: "click" }],
             act(page, action) {
-                if (action.target.options?.name == "Boom")
+                if ("target" in action && action.target.options?.name == "Boom")
                     page.text = "Broken";
             }
         });
@@ -456,7 +468,7 @@ interface FakePage {
 
 interface FakeBehavior {
     opening?: Partial<FakePage>;
-    act?(page: FakePage, action: Action): void;
+    act?(page: FakePage, action: Action | Navigation): void;
     discover?(page: FakePage): Control[];
 }
 
@@ -483,11 +495,11 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
                     return { observations: observations.splice(0), diagnostics: page.diagnostics.splice(0), pending: page.pending, animating: page.animating, controls };
                 },
                 async perform(action) {
-                    if (action.target.options?.name == "Gone")
+                    if ("target" in action && action.target.options?.name == "Gone")
                         return null;
 
                     sample();
-                    let trigger = { timeMs: performance.timeOrigin + performance.now(), matches: [] };
+                    let trigger = { timeMs: performance.timeOrigin + performance.now(), matches: [], newDocument: !("target" in action) };
                     act(page, action);
                     return trigger;
                 },
@@ -505,15 +517,4 @@ function fakeDriver({ opening, act = () => {}, discover = () => [] }: FakeBehavi
             }
         }
     };
-}
-
-async function capture(promise: Promise<unknown>) {
-    try {
-        await promise;
-    } catch (error) {
-        if (error instanceof Failure)
-            return error;
-        throw error;
-    }
-    throw new Error("Expected a failing test");
 }
