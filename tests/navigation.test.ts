@@ -171,6 +171,15 @@ describe("a navigation step", () => {
         await expect(sut.replay(JSON.parse(JSON.stringify(failure.trace.steps)))).rejects.toThrow("Lost count");
     }, 30000);
 
+    test("shrinks and replays when exploration makes it", async () => {
+        let sut = browser({ driver, url: url + "forgetful", rules: [noConsoleErrors] });
+
+        let failure = await capture(sut.explore({ steps: 30, reloads: true, seed: 1 }));
+
+        expect(failure.trace.steps).toEqual([click(button("Count")), reload()]);
+        await expect(sut.replay(failure.trace)).rejects.toThrow("Lost count");
+    }, 30000);
+
     test("works in setup", async () => {
         let sut = browser({ driver, url });
 

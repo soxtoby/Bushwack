@@ -146,6 +146,30 @@ describe("exploration", () => {
         expect(result.runs[0]!.steps).toEqual([]);
     });
 
+    test("keeps the choices of a seed if reloads are not enabled", async () => {
+        let names = ["One", "Two", "Three", "Four"];
+        let driver = fakeDriver({ discover: () => names.map(name => ({ target: button(name), matches: [], type: "click" })) });
+        let sut = browser({ driver, url: "http://app.test/" });
+
+        let result = await sut.explore({ steps: 12, runs: 2, seed: 7 });
+
+        expect(result.runs.map(({ steps }) => steps.map(step => "target" in step && step.target.options?.name).join(" "))).toEqual([
+            "Two Four One Three One Two Four One Two Four Two Two",
+            "Four One Three Two Three Three Three Three Three Four Two Four"
+        ]);
+    });
+
+    test("reloads now and then if reloads are enabled", async () => {
+        let driver = fakeDriver({ discover: () => [{ target: button("Go"), matches: [], type: "click" }] });
+        let sut = browser({ driver, url: "http://app.test/" });
+
+        let result = await sut.explore({ steps: 100, reloads: true, seed: 1 });
+
+        let reloads = result.runs[0]!.steps.filter(step => step.kind == "reload");
+        expect(reloads.length).toBeWithin(3, 25);
+        expect(result.runs[0]!.steps.filter(step => step.kind == "click")).toHaveLength(100 - reloads.length);
+    });
+
     test("minimizes a long exploratory failure in logarithmic runs without repeating traces", async () => {
         let step = 0;
         let seen = new Set<string>();

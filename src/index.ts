@@ -25,7 +25,7 @@ export interface Config {
     timeoutMs?: number;
 }
 
-type Choose = (controls: Control[], url: string) => Action | undefined;
+type Choose = (controls: Control[], url: string) => Action | Navigation | undefined;
 
 export function browser(config: Config) {
     if (!["http:", "https:"].includes(new URL(config.url).protocol))
@@ -249,10 +249,10 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await takeScreenshot();
     }
 
-    /** Takes one exploratory action. A control can disappear between being found and being used, in which case another is chosen. */
+    /** Takes one exploratory step. A control can disappear between being found and being used, in which case another is chosen. */
     async function explore(choose: Choose) {
         let deadlineMs: number | undefined;
-        let action: Action | undefined;
+        let action: Action | Navigation | undefined;
         let performed = false;
         do {
             action = await findAction(choose);
@@ -277,7 +277,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     /** Chooses from the controls on the page. A page can look finished while it is still loading or fading in, so one with nothing to choose is given time to show something. */
     async function findAction(choose: Choose) {
         let deadlineMs: number | undefined;
-        let action: Action | undefined;
+        let action: Action | Navigation | undefined;
         do {
             await settle();
             let { controls, diagnostics } = await read(true);

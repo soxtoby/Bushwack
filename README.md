@@ -253,6 +253,7 @@ test("Explore booking", async () => {
 | `inputs` | Generators for fields that need realistic values |
 | `exclude` | Controls to leave alone |
 | `steps` | The most actions to take in each run (20 by default) |
+| `reloads` | Set to `true` to also reload the page now and then, for about one step in ten |
 | `runs` | How many separate walks to take (1 by default) |
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
 | `seed` | Repeats the same random choices |

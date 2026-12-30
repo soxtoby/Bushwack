@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { click, fill, select, type Action, type Locator } from "./api.js";
+import { click, fill, reload, select, type Action, type Locator, type Navigation } from "./api.js";
 import type { Control } from "./driver.js";
 import type { Scenario } from "./scenario.js";
 
@@ -15,10 +15,12 @@ export interface Exploration extends Options {
     steps?: number;
     inputs?: readonly [Locator, fc.Arbitrary<string>][];
     exclude?: readonly Locator[];
+    /** Reloads the page now and then, in place of about one step in ten. */
+    reloads?: boolean;
 }
 
 export function explorer(options: Exploration) {
-    let { inputs = [], exclude = [], steps = 20 } = options;
+    let { inputs = [], exclude = [], steps = 20, reloads = false } = options;
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
 
@@ -26,13 +28,18 @@ export function explorer(options: Exploration) {
         pick: fc.nat(),
         value: fc.string({ maxLength: 32 }),
         number: fc.integer({ min: 0, max: 999999 }),
-        custom: fc.tuple(...inputs.map(([, arbitrary]) => arbitrary))
+        custom: fc.tuple(...inputs.map(([, arbitrary]) => arbitrary)),
+        // Generating this when it is not wanted would change every other choice that a seed makes.
+        ...reloads && { reload: fc.oneof({ weight: 9, arbitrary: fc.constant(false) }, { weight: 1, arbitrary: fc.constant(true) }) }
     });
     let tried = new Set<string>();
     return {
         locators: [...exclude, ...inputs.map(([locator]) => locator)],
         walks: fc.array(choice, { minLength: steps, maxLength: steps }),
-        choose(controls: Control[], url: string, input: typeof choice extends fc.Arbitrary<infer T> ? T : never): Action | undefined {
+        choose(controls: Control[], url: string, input: typeof choice extends fc.Arbitrary<infer T> ? T : never): Action | Navigation | undefined {
+            if (input.reload)
+                return reload();
+
             let eligible = controls.filter(control => !control.matches.some(index => index < exclude.length));
             if (!eligible.length)
                 return;
