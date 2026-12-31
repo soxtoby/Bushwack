@@ -16,6 +16,7 @@
 - A page that navigates while a request is running no longer counts as loading forever.
 - Leaving a page that asks for confirmation no longer hangs the run.
 - `explore` no longer ends a walk early when the page briefly has no usable controls, such as while it loads or a dialog fades in. It now waits up to `timeoutMs` for one to appear.
+- `explore` no longer fails with "No actionable match" when it picks a control that a dialog covers. It tries the others, and ends the walk early if none can be used.
 - Reuse warm browser tabs reliably between runs instead of recreating the tab when leaving a page races with navigation.
 
 ## v0.1.0

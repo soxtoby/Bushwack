@@ -130,6 +130,25 @@ describe("exploration", () => {
         expect(result.runs[0]!.steps).toEqual([go]);
     });
 
+    test("passes over controls that cannot be used", async () => {
+        let driver = fakeDriver({ discover: () => ["Gone", "Go"].map(name => ({ target: button(name), matches: [], type: "click" })) });
+        let sut = browser({ driver, url: "http://app.test/", timeoutMs: 200 });
+
+        let result = await sut.explore({ steps: 10, seed: 1 });
+
+        expect(result.runs[0]!.steps).toEqual(Array(10).fill(go));
+    });
+
+    test("ends the walk if no control can be used in time", async () => {
+        let driver = fakeDriver({ discover: () => [{ target: button("Gone"), matches: [], type: "click" }] });
+        let sut = browser({ driver, url: "http://app.test/", timeoutMs: 100 });
+
+        let result = await sut.explore({ setup: [go], steps: 3 });
+
+        expect(result.runs[0]).toMatchObject({ steps: [go], endedEarly: true });
+        expect(result.runs[0]!.frames.map(frame => frame.label)).toEqual(["Open page", "Click Go"]);
+    });
+
     test("ends the walk if no controls appear in time", async () => {
         let sut = browser({ driver: fakeDriver(), url: "http://app.test/", timeoutMs: 100 });
 

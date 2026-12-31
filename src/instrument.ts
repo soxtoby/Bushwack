@@ -180,7 +180,7 @@ function controls(): Control[] {
     let labels: Map<string, Set<HTMLElement>> | null | undefined;
 
     return Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap(element => {
-        if (!isVisible(element) || isDisabled(element) || element.closest("[inert]"))
+        if (!isVisible(element) || isDisabled(element) || element.closest("[inert],[aria-hidden=true]"))
             return [];
 
         if (element instanceof HTMLAnchorElement && (element.origin != location.origin || element.target && element.target != "_self" || element.hasAttribute("download")))

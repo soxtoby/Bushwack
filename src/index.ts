@@ -224,19 +224,26 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         switch (step.kind) {
             case "expect": return expect(step);
             case "expectPage": return expectPage(step);
+            case "reload":
+            case "back":
+            case "open": return navigate(step);
             default: return act(step);
         }
     }
 
-    async function act(action: Action | Navigation) {
-        // Nothing on the page shows when a user would move on, so give the last action the time that exploration would.
-        if (!("target" in action))
-            await settle();
-
+    async function act(action: Action) {
         startFrame(action);
         if (!await perform(action, 3000))
-            throw missed(action);
+            throw new Error("No actionable match for " + JSON.stringify(action.target));
 
+        await takeScreenshot();
+    }
+
+    /** Nothing on the page shows when a user would move on, so the last action gets the time that exploration would give it. */
+    async function navigate(navigation: Navigation) {
+        await settle();
+        startFrame(navigation);
+        await perform(navigation, timeoutMs);
         await takeScreenshot();
     }
 
@@ -294,24 +301,35 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         }
     }
 
-    /** Takes one exploratory step. A control can disappear between being found and being used, in which case another is chosen. */
+    /** Takes one exploratory step. A control can disappear before it is used or be covered by something else, so the others are tried before it is tried again. */
     async function explore(choose: Choose) {
-        let deadlineMs: number | undefined;
+        let deadlineMs = Infinity;
+        let unusable = new Set<string>();
+        let attempts = 0;
+        let available = 0;
         let action: Action | Navigation | undefined;
         let performed = false;
         do {
-            action = await findAction(choose);
+            action = await findAction((controls, url) => {
+                available = controls.length;
+                let untried = choose(controls.filter(control => !unusable.has(JSON.stringify(control.target))), url);
+                if (!untried)
+                    unusable.clear();
+
+                return untried ?? choose(controls, url);
+            });
             if (action) {
-                deadlineMs ??= Date.now() + timeoutMs;
+                deadlineMs = Math.min(deadlineMs, Date.now() + timeoutMs);
+                attempts++;
                 startFrame(action);
                 performed = await perform(action, 100);
-                if (!performed && Date.now() > deadlineMs)
-                    throw missed(action);
-
-                if (!performed)
+                if (!performed) {
                     discardFrame();
+                    if ("target" in action)
+                        unusable.add(JSON.stringify(action.target));
+                }
             }
-        } while (action && !performed);
+        } while (action && !performed && (Date.now() < deadlineMs || attempts < available));
 
         if (performed)
             await takeScreenshot();
@@ -345,6 +363,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let trigger = "target" in action
             ? await session.perform(await config.resolve?.(action) ?? action, waitMs)
             : await session.perform(action.kind == "open" ? resolveAddress(config, action) : action, timeoutMs);
+        if (!trigger && !("target" in action))
+            throw new Error("No page arrived in time");
+
         if (trigger) {
             monitor.action(action, trigger);
             actionFinished = false;
@@ -445,10 +466,6 @@ function callInPage(callback: string, argument: unknown) {
 
 function isChanging(reading: Reading) {
     return reading.pending || reading.observations.length > 0;
-}
-
-function missed(action: Action | Navigation) {
-    return new Error("target" in action ? "No actionable match for " + JSON.stringify(action.target) : "No page arrived in time");
 }
 
 function describe(step?: Step) {

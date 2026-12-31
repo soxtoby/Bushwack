@@ -425,6 +425,16 @@ describe("explore", () => {
         expect(result.runs[0]!.steps).toEqual([click(button("Delete recipe")), click(button("Confirm"))]);
     });
 
+    test("leaves alone what a dialog covers", async () => {
+        for (let search of ["?marked", ""]) {
+            let sut = browser({ driver, url: url + "covered" + search, timeoutMs: 1000 });
+
+            let result = await sut.explore({ setup: [click(button("Discard draft"))], steps: 6, seed: 1 });
+
+            expect(result.runs[0]!.steps.slice(1)).toEqual(Array(6).fill(click(button("Keep editing"))));
+        }
+    });
+
     test("minimizes the concrete trace and replays from disk", async () => {
         let report = ".output/failure.html";
         let sut = browser({ driver, url: url + "explore", rules: [noConsoleErrors], report });
@@ -510,6 +520,14 @@ async function serve(request: Request) {
             <style>#dialog { animation: arrive 400ms } @keyframes arrive { from, 50% { opacity: 0 } }</style>
             <main><button onclick="document.querySelector('main').ariaHidden=true;document.querySelector('#dialog').hidden=false">Delete recipe</button></main>
             <div id="dialog" role="dialog" hidden><button>Confirm</button></div>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/covered")
+        return new Response(`
+            <main>
+                <label>Title<input></label><label>Notes<textarea></textarea></label><label>Method<textarea></textarea></label>
+                <button onclick="document.querySelector('#dialog').hidden=false;document.querySelector('main').ariaHidden=${search == "?marked"}">Discard draft</button>
+            </main>
+            <div id="dialog" role="dialog" hidden style="position:fixed;inset:0;background:white"><button>Keep editing</button></div>`, { headers: { "content-type": "text/html" } });
 
     if (path == "/route")
         return new Response(`
