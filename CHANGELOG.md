@@ -2,29 +2,11 @@
 
 ## Unreleased
 
+## v0.2.0
+
 ### Breaking
 
 - The package is now `bushwhack`, with the correct spelling, instead of `bushwack`. Change the dependency, and imports from `"bushwack"` and `"bushwack/bun"`.
-
-### Added
-
-- `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.
-- `doubleClick(target)` step that clicks twice, so the page gets a `dblclick` after the two clicks.
-- `hover(target)` step that moves the mouse over something, to use what only shows while it is there.
-- `holding(keys, action)` holds down keys such as `"Control"` during a click, key press or drag, for multiple selection, shortcuts and copying.
-- `press` takes the function keys, `"Insert"` and `"ContextMenu"`.
-- `rightClicks` and `doubleClicks` options for `explore` to also right-click and double-click things, either those you give it or the ones it finds.
-
-### Changed
-
-- Locators, conditions, actions, exploration and the `text` that rules see now include open shadow roots, along with what their slots show. A locator that also matches something in one can become ambiguous.
-- `explore` hovers to find controls, and drag handles if `drags` is on, that only show while the mouse is over what surrounds them, except on touch screens. On pages that have any, a seed can now lead to a different walk.
-
-### Fixed
-
-- Actions in a scenario wait as long as `timeoutMs` for their target, instead of always 3 seconds. By default that is now 4 seconds.
-
-## v0.1.2
 
 ### Added
 
@@ -40,10 +22,22 @@
 - `drag(target, to)` step that drags to another element or by a distance, with the mouse or by touch.
 - `drags` option for `explore` to also drag things. It works out what can go where, or follows the paths you give it.
 - `nth(target, index)` locator that picks one of several matches.
+- `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.
+- `doubleClick(target)` step that clicks twice, so the page gets a `dblclick` after the two clicks.
+- `hover(target)` step that moves the mouse over something, to use what only shows while it is there.
+- `holding(keys, action)` holds down keys such as `"Control"` during a click, key press or drag, for multiple selection, shortcuts and copying.
+- `press` takes the function keys, `"Insert"` and `"ContextMenu"`.
+- `rightClicks` and `doubleClicks` options for `explore` to also right-click and double-click things, either those you give it or the ones it finds.
+
+### Changed
+
+- Locators, conditions, actions, exploration and the `text` that rules see now include open shadow roots, along with what their slots show. A locator that also matches something in one can become ambiguous.
+- `explore` hovers to find controls, and drag handles if `drags` is on, that only show while the mouse is over what surrounds them, except on touch screens. On pages that have any, a seed can now lead to a different walk.
 
 ### Fixed
 
 - A link to a page that cannot be loaded now fails the run and says so, instead of leaving it on Chrome's error page.
+- Actions in a scenario wait as long as `timeoutMs` for their target, instead of always 3 seconds. By default that is now 4 seconds.
 
 ## v0.1.1
 
