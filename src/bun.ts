@@ -9,7 +9,7 @@ export type { ScreenOptions };
 export interface WebViewOptions {
     /** Extra command-line options for launching the browser, such as `--no-sandbox`. */
     args?: readonly string[];
-    /** The size of the page in CSS pixels, and whether to use touch. Pages get a desktop window if this is left out. */
+    /** The size of the page in CSS pixels, and whether to use touch. Pages are 1280 by 900 if this is left out. */
     screen?: ScreenOptions;
 }
 
@@ -40,8 +40,8 @@ process.on("beforeExit", () => {
     }
 });
 
-export function webview({ args = [], screen }: WebViewOptions = {}): Driver {
-    if (screen && ![screen.width, screen.height].every(size => Number.isSafeInteger(size) && size > 0))
+export function webview({ args = [], screen = { width: 1280, height: 900 } }: WebViewOptions = {}): Driver {
+    if (![screen.width, screen.height].every(size => Number.isSafeInteger(size) && size > 0))
         throw new RangeError("Expected the screen width and height to be a positive whole number of pixels");
 
     return {

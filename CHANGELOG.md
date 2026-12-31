@@ -11,6 +11,10 @@
 - `endedEarly` on each of the `runs` that `explore` returns, and a note in the report, for a walk that ran out of controls to use.
 - `screen` option for `webview` to set the page size and use touch, for testing phone layouts.
 
+### Changed
+
+- Pages are now 1280 by 900 pixels everywhere. They used to lose some of that to Chrome's window, such as 1254 by 800 on Windows.
+
 ### Fixed
 
 - A page that navigates while a request is running no longer counts as loading forever.

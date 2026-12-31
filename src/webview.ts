@@ -19,9 +19,9 @@ export interface ScreenOptions {
 }
 
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
-export interface Tab extends Session {
+export interface Tab extends Omit<Session, "open"> {
     /** Every open sets the screen, so a tab does not keep the one its last session had. */
-    open(url: string, watch: Watch, allowedOrigins: readonly string[], screen?: ScreenOptions): Promise<void>;
+    open(url: string, watch: Watch, allowedOrigins: readonly string[], screen: ScreenOptions): Promise<void>;
     /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
     leave(): void;
 }
@@ -108,7 +108,6 @@ export function createTab(args: readonly string[]): Tab {
 
     async function createView() {
         let newView = new WebView({
-            width: 1280, height: 900,
             backend: chromeBackend(args),
             console(type, ...values) {
                 if (type == "error")
@@ -200,18 +199,17 @@ export function createTab(args: readonly string[]): Tab {
         watchSource = source;
     }
 
-    async function replaceScreen(currentView: WebView, screen: ScreenOptions | undefined) {
+    /** The size of a WebView includes Chrome's window, which takes a different amount on each platform, so the page's size is set separately. */
+    async function replaceScreen(currentView: WebView, screen: ScreenOptions) {
         if (JSON.stringify(screen) == JSON.stringify(currentScreen))
             return;
 
-        if (screen) {
-            let { width, height, touch: mobile = false } = screen;
-            let screenOrientation = height > width ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 0 };
-            await currentView.cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile, screenOrientation });
-        } else
-            await currentView.cdp("Emulation.clearDeviceMetricsOverride");
-
-        await currentView.cdp("Emulation.setTouchEmulationEnabled", { enabled: !!screen?.touch });
+        let { width, height, touch = false } = screen;
+        await currentView.cdp("Emulation.setDeviceMetricsOverride", {
+            width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: touch,
+            screenOrientation: { type: height > width ? "portraitPrimary" : "landscapePrimary", angle: 0 }
+        });
+        await currentView.cdp("Emulation.setTouchEmulationEnabled", { enabled: touch });
         currentScreen = screen;
     }
 }

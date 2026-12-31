@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { browser, button, click, type Driver, expectVisible, open, reload, rule, settled, text } from "bushwack";
+import { browser, button, click, expectVisible, open, reload, text } from "bushwack";
 import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
 
@@ -24,10 +24,10 @@ describe("webview", () => {
         let small = browser({ driver: webview({ screen: { width: 800, height: 600 } }), url: server.url.href + "screen" });
         let mobile = browser({ driver: webview({ screen: phone }), url: server.url.href + "screen" });
 
-        let original = await describeScreen(webview());
+        await desktop.run([expectVisible(text("1280×900 landscape for a mouse"))]);
         await small.run([expectVisible(text("800×600 landscape for a mouse"))]);
         await mobile.run([expectVisible(text("390×844 portrait for touch"))]);
-        await desktop.run([expectVisible(text(original))]);
+        await desktop.run([expectVisible(text("1280×900 landscape for a mouse"))]);
     }, 15000);
 
     test("keeps the screen after navigating", async () => {
@@ -46,6 +46,12 @@ describe("webview", () => {
 
         await mobile.run([press, expectVisible(text("Pressed 1 by touch")), press, press, expectVisible(text("Pressed 3 by touch"))]);
         await desktop.run([press, expectVisible(text("Pressed 1 by mouse"))]);
+    }, 15000);
+
+    test("clicks at the far edge of a large screen", async () => {
+        let sut = browser({ driver: webview({ screen: { width: 2560, height: 1440 } }), url: server.url.href + "corner" });
+
+        await sut.run([click(button("Press")), expectVisible(text("Pressed 1 by mouse"))]);
     }, 15000);
 
     test("taps where a page not made for phones is zoomed out", async () => {
@@ -79,16 +85,6 @@ describe("chromeBackend", () => {
     });
 });
 
-async function describeScreen(driver: Driver) {
-    let description = "";
-    let readScreen = rule("Read the screen", settled(async (_, page) => {
-        description = await page.read(() => document.querySelector("#screen")!.textContent);
-        return true;
-    }));
-    await browser({ driver, url: server.url.href + "screen", rules: [readScreen] }).run([expectVisible(button("Press"))]);
-    return description;
-}
-
 function serve(request: Request) {
     let { pathname: path } = new URL(request.url);
     if (path != "/")
@@ -97,12 +93,12 @@ function serve(request: Request) {
             <link rel="icon" href="data:,">
             ${path == "/screen" ? '<meta name="viewport" content="width=device-width">' : ""}
             <p id="screen"></p><p id="press"></p>
-            <button style="margin: 200px 0 0 250px" onclick="press(event)">Press</button>
+            <button style="${path == "/corner" ? "position: fixed; right: 0; bottom: 0" : "margin: 200px 0 0 250px"}" onclick="press(event)">Press</button>
             <script>
                 let presses = 0;
                 let press = event => document.querySelector("#press").textContent = "Pressed " + ++presses + " by " + event.pointerType;
                 let input = matchMedia("(pointer: coarse) and (hover: none)").matches && "ontouchstart" in window ? "touch" : "a mouse";
-                document.querySelector("#screen").textContent = innerWidth + "×" + innerHeight + " " + screen.orientation.type.split("-")[0] + " for " + input;
+                document.querySelector("#screen").textContent = innerWidth + "×" + innerHeight + (screen.width < innerWidth ? " off" : "") + " " + screen.orientation.type.split("-")[0] + " for " + input;
             </script>`, { headers: { "content-type": "text/html; charset=utf-8" } });
 
     return new Response(`<link rel="icon" href="data:,"><p></p><script>document.querySelector("p").textContent = navigator.userAgent</script>`, {

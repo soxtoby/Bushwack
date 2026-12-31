@@ -80,7 +80,7 @@ Only turn the sandbox off for pages you trust.
 
 ### Test a phone layout
 
-Pages open in a desktop-sized window. Pass `screen` to use another size, in CSS pixels:
+Pages are 1280 pixels wide and 900 high. Pass `screen` to use another size:
 
 ```ts
 webview({ screen: { width: 390, height: 844, touch: true } })
