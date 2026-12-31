@@ -12,6 +12,8 @@ export interface Control {
     options?: string[];
     /** Which files it asks for, in the form of the `accept` attribute, if it is a file field or has opened a file chooser. */
     accept?: string;
+    /** Whether it only started to show once the last action moved the mouse over something. */
+    revealed?: boolean;
 }
 
 /** Something that can be dragged. */
@@ -33,9 +35,11 @@ export interface Area {
 
 /** Something to do to an element that it may respond to in its own way, unlike a plain click. */
 export interface Gesture {
-    kind: "doubleClick" | "rightClick";
+    kind: "doubleClick" | "rightClick" | "hover";
     target: Locator;
     matches: number[];
+    /** For a hover, describes how the controls hidden there are built into the page, which is the same for every row of a list. */
+    look?: string;
 }
 
 export interface Watch {

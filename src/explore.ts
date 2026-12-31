@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import {
-    chooseFile, click, doubleClick, drag, fill, online, reload, respond, rightClick, select, toFileSource,
+    chooseFile, click, doubleClick, drag, fill, hover, online, reload, respond, rightClick, select, toFileSource,
     type Action, type Download, type DragPath, type FileSource, type Locator, type Navigation, type NetworkChange, type Step
 } from "./api.js";
 import type { Control, Gesture, Handle } from "./driver.js";
@@ -61,7 +61,7 @@ export function explorer(options: Exploration) {
     let sharedFiles = fileChoices.flatMap(({ target, files }) => target ? [] : files);
     let drags = !options.drags || options.drags == true ? options.drags || undefined : [options.drags].flat() as DragPath[];
     let [doubleClicks, rightClicks] = [options.doubleClicks, options.rightClicks].map(toGesturePlaces);
-    let discovery: Discovery = { drags, gestures: { ...doubleClicks && { doubleClick: doubleClicks }, ...rightClicks && { rightClick: rightClicks } } };
+    let discovery: Discovery = { drags, gestures: { ...doubleClicks && { doubleClick: doubleClicks }, ...rightClicks && { rightClick: rightClicks }, hover: true } };
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
 
@@ -78,6 +78,8 @@ export function explorer(options: Exploration) {
     });
     type Input = typeof choice extends fc.Arbitrary<infer T> ? T : never;
     let tried = new Set<string>();
+    let looks = new WeakMap<object, string>();
+    let uselessLooks = new Set<string>();
     return {
         discovery,
         locators: [...exclude, ...inputs.map(([locator]) => locator), ...targetedChoices.map(({ target }) => target)],
@@ -88,9 +90,7 @@ export function explorer(options: Exploration) {
             if (input.network != null)
                 return toggle(network[input.network % network.length]!, taken);
 
-            let usable = controls.map(control => ({ ...control, files: filesFor(control, downloaded) })).filter(control => !isExcluded(control)
-                && (control.type != "file" || control.files.length)
-                && (control.type != "download" || downloads));
+            let usable = usableControls(controls, downloaded);
             let screen = url + JSON.stringify(usable.map(control => control.target));
 
             // Choosing a file is something new to try with a button that has only been clicked, and so is dragging it.
@@ -100,18 +100,45 @@ export function explorer(options: Exploration) {
                     : { key: "use", target: control.target, act: () => use(control, input) }),
                 ...handles.filter(handle => !isExcluded(handle)).map(handle =>
                     ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) })),
-                ...gestures.filter(gesture => !isExcluded(gesture)).map(({ kind, target }) => ({ key: kind, target, act: () => kind == "doubleClick" ? doubleClick(target) : rightClick(target) }))
+                ...gestures.filter(gesture => !isExcluded(gesture) && !uselessLooks.has(gesture.look!)).map(gesture =>
+                    ({ key: gesture.kind, target: gesture.target, act: () => makeGesture(gesture) }))
             ].map(option => ({ ...option, key: screen + option.key + JSON.stringify(option.target) }));
             if (!options.length)
                 return;
 
-            let fresh = options.filter(option => !tried.has(option.key));
-            let pool = fresh.length ? fresh : options;
+            // What a hover reveals is gone once the mouse moves on.
+            let revealed = new Set(usable.filter(control => control.revealed).map(control => JSON.stringify(control.target)));
+            let reachable = revealed.size ? options.filter(option => revealed.has(JSON.stringify(option.target))) : options;
+            let fresh = reachable.filter(option => !tried.has(option.key));
+            let pool = fresh.length ? fresh : reachable;
             let option = pool[input.pick % pool.length]!;
             tried.add(option.key);
             return option.act();
+        },
+        /** Whether the last hover led to anything that the walk can use. */
+        hasRevealed({ controls, downloads: downloaded }: Screen) {
+            return usableControls(controls, downloaded).some(control => control.revealed);
+        },
+        /** Controls are often hidden for other reasons, such as being in a closed menu, so whatever looks like this is not hovered over again. */
+        giveUpOn(action: object) {
+            let look = looks.get(action);
+            if (look)
+                uselessLooks.add(look);
         }
     };
+
+    function usableControls(controls: readonly Control[], downloaded: readonly Download[]) {
+        return controls.map(control => ({ ...control, files: filesFor(control, downloaded) })).filter(control => !isExcluded(control)
+            && (control.type != "file" || control.files.length)
+            && (control.type != "download" || downloads));
+    }
+
+    function makeGesture({ kind, target, look }: Gesture) {
+        let action = { doubleClick, rightClick, hover }[kind](target);
+        if (look)
+            looks.set(action, look);
+        return action;
+    }
 
     function isExcluded({ matches }: Control | Handle | Gesture) {
         return matches.some(index => index < exclude.length);

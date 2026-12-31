@@ -14,6 +14,7 @@
 ### Changed
 
 - Locators, conditions, actions, exploration and the `text` that rules see now include open shadow roots, along with what their slots show. A locator that also matches something in one can become ambiguous.
+- `explore` hovers to find controls that only show while the mouse is over what surrounds them, except on touch screens. On pages that have any, a seed can now lead to a different walk.
 
 ### Fixed
 

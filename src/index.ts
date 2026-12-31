@@ -89,7 +89,7 @@ export function browser(config: Config) {
                 let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
                 let found = await findFailure(walks, options.concurrency ?? 1, ([walk, setup]) => {
                     let choices = walk.map(input => (screen: Screen) => plan.choose(screen, input));
-                    return attempt(setup, false, { locators: plan.locators, discovery: plan.discovery, choices });
+                    return attempt(setup, false, { ...plan, choices });
                 });
                 if (found)
                     return minimize(found.failure, walks[found.index]![1].length, attempt);
@@ -138,6 +138,8 @@ interface Walk {
     locators: Locator[];
     discovery?: Discovery;
     choices: Choose[];
+    hasRevealed?(screen: Screen): boolean;
+    giveUpOn?(hover: Action): void;
 }
 
 type Attempt = (steps: readonly Step[], shrinking?: boolean, walk?: Walk) => Promise<Failure | undefined>;
@@ -170,15 +172,15 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     return result;
 
-    async function attempt(steps: readonly Step[], shrinking = false, { locators, discovery, choices }: Walk = { locators: [], choices: [] }) {
+    async function attempt(steps: readonly Step[], shrinking = false, walk: Walk = { locators: [], choices: [] }) {
         let performed: Step[] = [];
-        let monitor = new Monitor(config.rules ?? [], steps, locators, performed, discovery);
+        let monitor = new Monitor(config.rules ?? [], steps, walk.locators, performed, walk.discovery);
         let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
         await config.reset?.(steps);
         let session = await config.driver.connect();
         result.runs.push(trace);
         try {
-            await execute(config, session, monitor, trace, steps, choices, capture == "always" || replayedRunIndex != null);
+            await execute(config, session, monitor, trace, steps, walk, capture == "always" || replayedRunIndex != null);
         } catch (error) {
             trace.failure = error instanceof Error ? error.message : String(error);
             if (error instanceof Violation)
@@ -195,7 +197,7 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
     }
 }
 
-async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: readonly Step[], choices: Choose[], screenshots: boolean) {
+async function execute(config: Config, session: Session, monitor: Monitor, trace: Trace, steps: readonly Step[], walk: Walk, screenshots: boolean) {
     let timeoutMs = config.timeoutMs ?? 4000;
     let frame: Frame;
     let lastActiveMs = 0;
@@ -220,8 +222,8 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             await take(step);
 
         let exploring = true;
-        for (let index = 0; exploring && index < choices.length; index++)
-            exploring = await explore(choices[index]!);
+        for (let index = 0; exploring && index < walk.choices.length; index++)
+            exploring = await explore(walk.choices[index]!);
         if (!exploring)
             trace.endedEarly = true;
 
@@ -407,11 +409,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 deadlineMs = Math.min(deadlineMs, Date.now() + timeoutMs);
                 attempts++;
                 startFrame(action);
-                performed = !!await perform(action, 100);
+                performed = !!await perform(action, 100) && (action.kind != "hover" || await revealsControls(action));
                 if (!performed) {
                     discardFrame();
                     if ("target" in action)
-                        unusable.add(useOf(action.kind == "drag" || action.kind == "doubleClick" || action.kind == "rightClick" ? action.kind : "use", action.target));
+                        unusable.add(useOf(["drag", "doubleClick", "rightClick", "hover"].includes(action.kind) ? action.kind as "drag" | Gesture["kind"] : "use", action.target));
                 }
             }
         } while (action && !performed && (Date.now() < deadlineMs || attempts < available));
@@ -428,15 +430,35 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let action: Action | Navigation | NetworkChange | undefined;
         do {
             await settle();
-            let { controls, handles = [], gestures = [], diagnostics } = await read(true);
-            if (diagnostics.length)
+            let reading = await read(true);
+            if (reading.diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
 
-            action = choose({ controls, handles, gestures, url: monitor.latest!.url, downloads, steps: trace.steps });
+            action = choose(toScreen(reading));
             deadlineMs ??= Date.now() + timeoutMs;
         } while (!action && Date.now() < deadlineMs);
 
         return action;
+    }
+
+    function toScreen({ controls, handles = [], gestures = [] }: Reading): Screen {
+        return { controls, handles, gestures, url: monitor.latest!.url, downloads, steps: trace.steps };
+    }
+
+    /** Nothing on the page says why a control is hidden, so the only way to learn whether a hover shows it is to try. */
+    async function revealsControls(hover: Action) {
+        let deadlineMs = Date.now() + Math.min(timeoutMs, 1000);
+        let reading: Reading;
+        let revealed: boolean;
+        do {
+            await settle();
+            reading = await read(true);
+            revealed = walk.hasRevealed!(toScreen(reading));
+        } while (!revealed && (reading.animating || !isQuiet()) && Date.now() < deadlineMs);
+
+        if (!revealed)
+            walk.giveUpOn!(hover);
+        return revealed;
     }
 
     async function settle() {

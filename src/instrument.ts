@@ -1,8 +1,9 @@
 import type { Action, Condition, Locator, Offset } from "./api.js";
-import { controls, noteFileButton } from "./controls.js";
+import { controls, noteAction, noteFileButton } from "./controls.js";
 import type { Observation, Watch } from "./driver.js";
 import { gestures } from "./gestures.js";
 import { centerOf, handles } from "./handles.js";
+import { noteHovered } from "./hovers.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 import { screenText } from "./screen-text.js";
 import { closest, contains, elementAt, findRoots, followRoots, trees } from "./tree.js";
@@ -220,6 +221,10 @@ function prepare(action: Action) {
     let trigger = { ...point, end, native: closest(element, "[draggable=true]") != null, matches: matches(element), timeMs: now() };
     lastTarget = element;
     afterAction = true;
+    if (window.bushwackWatch.gestures?.hover)
+        noteAction(action.kind == "hover");
+    if (action.kind == "hover")
+        noteHovered(action.target);
     if (action.kind == "select") {
         if (!(element instanceof HTMLSelectElement) || !Array.from(element.options).some(o => o.value == action.value && !o.disabled))
             throw new Error("Unavailable option " + action.value);

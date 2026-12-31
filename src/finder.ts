@@ -4,7 +4,7 @@ import { isFileInput, isVisible, query, textField } from "./elements.js";
 import { closest, contains, inOrder, lookInside, selectAll } from "./tree.js";
 
 /** Finds a locator that matches only the element. What it learns about the page is kept, so each look at the page needs a new one. */
-export function createFinder() {
+export function createFinder(findVisible = createSearch()) {
     let roles = new Map<string, Map<string, HTMLElement[]>>();
     let names = new WeakMap<HTMLElement, string>();
     let labels: Map<string, Set<HTMLElement>> | null | undefined;
@@ -24,14 +24,15 @@ export function createFinder() {
                 return group?.size == 1 && group.has(element);
             }
         }
-        let found = query(candidate).filter(match => isVisible(match) || isFileInput(match) && isFileInput(element));
+        let found = isFileInput(element) ? query(candidate).filter(match => isVisible(match) || isFileInput(match)) : findVisible(candidate);
         return found.length == 1 && found[0] == element;
     }
 }
 
 /** Things that are not controls are often plain boxes with no name, so this also goes by the text inside one, and then by its position among similar ones. */
 export function createLocator() {
-    let locateNamed = createFinder();
+    let findVisible = createSearch();
+    let locateNamed = createFinder(findVisible);
     let known = new Map<HTMLElement, Locator | undefined>();
 
     return (element: HTMLElement) => {
@@ -40,19 +41,34 @@ export function createLocator() {
 
         return known.get(element);
     };
+
+    function locateByContents(element: HTMLElement) {
+        return [...testIdOf(element), ...textsIn(element)].find(candidate => findVisible(candidate).length == 1);
+    }
+
+    function locateByPosition(element: HTMLElement): Locator | undefined {
+        let role = getRole(element);
+        let candidates: Locator[] = [...testIdOf(element), ...role ? [{ by: "role", value: role } as const] : [], ...textsIn(element)];
+        return candidates.flatMap(candidate => {
+            let index = inOrder(findVisible(candidate)).findIndex(match => match == element || candidate.by == "text" && contains(element, match));
+            return index < 0 ? [] : [{ ...candidate, nth: index }];
+        })[0];
+    }
 }
 
-function locateByContents(element: HTMLElement) {
-    return [...testIdOf(element), ...textsIn(element)].find(candidate => query(candidate).filter(isVisible).length == 1);
-}
+/** Looking through a whole page for some text is slow, and the same text often comes up again. */
+function createSearch() {
+    let known = new Map<string, HTMLElement[]>();
 
-function locateByPosition(element: HTMLElement): Locator | undefined {
-    let role = getRole(element);
-    let candidates: Locator[] = [...testIdOf(element), ...role ? [{ by: "role", value: role } as const] : [], ...textsIn(element)];
-    return candidates.flatMap(candidate => {
-        let index = inOrder(query(candidate).filter(isVisible)).findIndex(match => match == element || candidate.by == "text" && contains(element, match));
-        return index < 0 ? [] : [{ ...candidate, nth: index }];
-    })[0];
+    return (locator: Locator) => {
+        let key = JSON.stringify(locator);
+        let found = known.get(key);
+        if (!found) {
+            found = query(locator).filter(isVisible);
+            known.set(key, found);
+        }
+        return found;
+    };
 }
 
 function testIdOf(element: HTMLElement): Locator[] {

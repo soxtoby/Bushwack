@@ -422,6 +422,8 @@ expect(runs.some(run => run.endedEarly)).toBe(false);
 
 With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
+Some controls only show while the mouse is over the row or card they're in. When Bushwack finds a usable control that is hidden, it hovers over what surrounds it, and if something shows, uses that next. A hover that reveals nothing isn't kept as a step, and the same kind of place isn't tried again. Controls that aren't on the page at all until the mouse is over something aren't found this way, so reach those with `hover` in `setup`. Nothing is hovered over on a touch screen.
+
 Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
 
 ### Explore with files
