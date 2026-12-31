@@ -373,6 +373,20 @@ test("a shared report opens the replayed failure and switches screenshots, check
     })()`)).toBe(1);
 }, 30000);
 
+test("a report says which walk ended early", async () => {
+    let report = htmlReport(".output/ended-early.html");
+    let sut = browser({ driver, url: url + "opening", timeoutMs: 1000, report: report.scenario("Opening") });
+    await sut.explore({ steps: 1 });
+    await sut.explore({ steps: 1, exclude: [button("New recipe")] });
+    await report.save();
+
+    using view = new Bun.WebView({ width: 1000, height: 780, backend: chromeBackend([]) });
+    await view.navigate(pathToFileURL(report.path).href);
+    expect(await view.evaluate('document.querySelector("#ended").checkVisibility()')).toBe(false);
+    await view.click("#scenarios button:last-child");
+    expect(await view.evaluate('document.querySelector("#ended").checkVisibility()')).toBe(true);
+}, 15000);
+
 describe("explore", () => {
     test("discovers inputs and honors custom values and exclusions after setup", async () => {
         let sut = browser({ driver, url: url + "explore", rules: [noConsoleErrors] });

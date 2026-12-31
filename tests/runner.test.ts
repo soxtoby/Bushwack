@@ -114,6 +114,7 @@ describe("exploration", () => {
         let result = await sut.explore({ steps: 2 });
 
         expect(result.runs[0]!.steps).toEqual([go, go]);
+        expect(result.runs[0]!.endedEarly).toBeUndefined();
     });
 
     test("allows time to use a control that took a long time to appear", async () => {
@@ -134,7 +135,7 @@ describe("exploration", () => {
 
         let result = await sut.explore({ setup: [go], steps: 3 });
 
-        expect(result.runs[0]!.steps).toEqual([go]);
+        expect(result.runs[0]).toMatchObject({ steps: [go], endedEarly: true });
     });
 
     test("ends the walk if every control is excluded", async () => {
@@ -143,7 +144,7 @@ describe("exploration", () => {
 
         let result = await sut.explore({ steps: 3, exclude: [button("Go")] });
 
-        expect(result.runs[0]!.steps).toEqual([]);
+        expect(result.runs[0]).toMatchObject({ steps: [], endedEarly: true });
     });
 
     test("keeps the choices of a seed if reloads are not enabled", async () => {

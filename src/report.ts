@@ -20,6 +20,8 @@ export interface Trace {
     failure?: string;
     violation?: { rule: string; detail: string };
     shrinking: boolean;
+    /** Whether an exploratory walk stopped before its last step because the page had no controls it could use. */
+    endedEarly?: boolean;
     replayedRunIndex?: number | undefined;
 }
 
@@ -120,7 +122,7 @@ h1{font-size:clamp(19px,1.6vw,25px);margin:0;line-height:1.3}
 #attempts:empty{display:none}
 #attempts button{display:flex;gap:6px;align-items:baseline;font-size:14px;padding:6px 10px;border-radius:5px;border:1px solid #ccd8dd}
 #attempts button[aria-current=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor;background:white;font-weight:600}
-#unconfirmed{margin:8px 0 0;font-size:14px}#blank{margin:0;padding:28px 16px;text-align:center;color:#536772;background:white;border:1px dashed #ccd8dd}
+#unconfirmed,#ended{margin:8px 0 0;font-size:14px}#blank{margin:0;padding:28px 16px;text-align:center;color:#536772;background:white;border:1px dashed #ccd8dd}
 #failure{margin:16px 0 0;padding:12px 16px;background:#fff0ee;border-left:4px solid #b12a35;color:#93212c}
 #context{font-size:14px;font-weight:650}#detail{font-size:clamp(17px,1.4vw,22px);font-weight:650;color:#451a20;margin:3px 0 0}
 .toolbar{margin:16px 0 10px;font-size:14px}
@@ -149,6 +151,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
   <div class="heading"><h1 id="scenario"></h1><span id="seed"></span></div>
   <nav aria-label="Attempts" id="attempts"></nav>
   <section id="failure" aria-live="polite" hidden><div id="context"></div><p id="detail"></p><p id="unconfirmed">Replaying these steps with screenshots did not reproduce this failure. It may depend on timing.</p></section>
+  <p id="ended">This walk ended early because the page had no controls it could use.</p>
   <div class="toolbar">
     <span id="position"></span><span id="stepName" aria-live="polite"></span>
     <div class="controls">
@@ -248,6 +251,7 @@ function showAttempt(scenario,index){
   let run = scenario.runs[index];
   current(get("attempts"),index);
   get("failure").hidden = !run.failure;
+  get("ended").hidden = !run.endedEarly;
   if(run.failure){
     let step = "Step " + run.frames.length + " · " + run.frames.at(-1).label;
     get("context").textContent = run.violation ? "Check failed at " + step + " — " + run.violation.rule : step + " failed";

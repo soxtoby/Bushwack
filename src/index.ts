@@ -199,6 +199,8 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let exploring = true;
         for (let index = 0; exploring && index < choices.length; index++)
             exploring = await explore(choices[index]!);
+        if (!exploring)
+            trace.endedEarly = true;
 
         if (monitor.waiting || pending || animating || hasRules && !(actionFinished && checksPassed)) {
             do
