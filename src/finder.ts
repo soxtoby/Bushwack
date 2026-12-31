@@ -1,7 +1,7 @@
-import { within } from "@testing-library/dom";
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import type { Locator } from "./api.js";
 import { isFileInput, isVisible, query, textField } from "./elements.js";
+import { closest, contains, inOrder, lookInside, selectAll } from "./tree.js";
 
 /** Finds a locator that matches only the element. What it learns about the page is kept, so each look at the page needs a new one. */
 export function createFinder() {
@@ -50,7 +50,7 @@ function locateByPosition(element: HTMLElement): Locator | undefined {
     let role = getRole(element);
     let candidates: Locator[] = [...testIdOf(element), ...role ? [{ by: "role", value: role } as const] : [], ...textsIn(element)];
     return candidates.flatMap(candidate => {
-        let index = query(candidate).filter(isVisible).findIndex(match => match == element || candidate.by == "text" && element.contains(match));
+        let index = inOrder(query(candidate).filter(isVisible)).findIndex(match => match == element || candidate.by == "text" && contains(element, match));
         return index < 0 ? [] : [{ ...candidate, nth: index }];
     })[0];
 }
@@ -62,10 +62,15 @@ function testIdOf(element: HTMLElement): Locator[] {
 
 /** Pressing text inside an element presses the element, unless the text belongs to something with a use of its own. */
 function textsIn(element: HTMLElement): Locator[] {
-    return [element, ...element.querySelectorAll<HTMLElement>("*")]
-        .filter(part => !part.childElementCount && part.textContent!.trim() && (part == element || !part.closest("button,a,input,select,textarea,label") || part.closest("button,a,label")!.contains(element)))
+    return [element, ...selectAll("*", element)]
+        .filter(part => !part.childElementCount && part.textContent!.trim() && (part == element || !hasOwnUse(part, element)))
         .slice(0, 5)
         .map(part => ({ by: "text", value: part.textContent!.trim().replace(/\s+/g, " ") }));
+}
+
+function hasOwnUse(part: HTMLElement, element: HTMLElement) {
+    let control = closest(part, "button,a,input,select,textarea,label");
+    return !!control && !contains(control, element);
 }
 
 function candidateLocators(element: HTMLElement, names: WeakMap<HTMLElement, string>): Locator[] {
@@ -86,7 +91,7 @@ function candidateLocators(element: HTMLElement, names: WeakMap<HTMLElement, str
 function accessibleNameOf(names: WeakMap<HTMLElement, string>, element: HTMLElement) {
     let name = names.get(element);
     if (name == null) {
-        name = computeAccessibleName(element);
+        name = lookInside("name", () => computeAccessibleName(element));
         names.set(element, name);
     }
     return name;
@@ -96,7 +101,7 @@ function roleIndex(cache: Map<string, Map<string, HTMLElement[]>>, names: WeakMa
     let index = cache.get(role);
     if (!index) {
         index = new Map();
-        for (let element of within(document.body).queryAllByRole(role)) {
+        for (let element of query({ by: "role", value: role })) {
             if (!isVisible(element))
                 continue;
 
@@ -113,7 +118,7 @@ function roleIndex(cache: Map<string, Map<string, HTMLElement[]>>, names: WeakMa
 }
 
 function buildLabelIndex() {
-    if (document.body.querySelector("[aria-labelledby]"))
+    if (selectAll("[aria-labelledby]").length)
         return null;
 
     let index = new Map<string, Set<HTMLElement>>();
@@ -126,8 +131,8 @@ function buildLabelIndex() {
             index.set(key, new Set([element]));
     };
 
-    for (let label of document.body.querySelectorAll<HTMLLabelElement>("label")) {
-        let content = labelText(label);
+    for (let label of selectAll("label") as HTMLLabelElement[]) {
+        let content = lookInside("name", () => labelText(label));
         let control = label.control instanceof HTMLElement ? label.control : null;
         if (control && ((control as HTMLInputElement).labels?.length ?? 0) > 1)
             return null;
@@ -138,7 +143,7 @@ function buildLabelIndex() {
         if (nested && nested != control && isVisible(nested))
             add(content, nested);
     }
-    for (let element of document.body.querySelectorAll<HTMLElement>("[aria-label]")) {
+    for (let element of selectAll("[aria-label]")) {
         if (isVisible(element))
             add(element.getAttribute("aria-label")!, element);
     }

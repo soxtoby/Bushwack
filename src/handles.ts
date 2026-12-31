@@ -2,6 +2,7 @@ import type { DragPath, Locator, Offset } from "./api.js";
 import type { Area, Handle } from "./driver.js";
 import { isDisabled, isVisible, query } from "./elements.js";
 import { createLocator } from "./finder.js";
+import { childrenOf, contains, parentOf, selectAll } from "./tree.js";
 
 interface Draggable {
     element: HTMLElement;
@@ -49,14 +50,14 @@ function detectHandles(locate: (element: HTMLElement) => Locator | undefined): F
     let draggables = findDraggables();
     let natives = draggables.filter(({ kind }) => kind == "native").map(({ element }) => element);
     let zones = natives.length ? findDropZones() : [];
-    let nativePlaces = [...zones, ...natives.filter(element => !zones.length || zones.some(zone => zone.contains(element)))];
+    let nativePlaces = [...zones, ...natives.filter(element => !zones.length || zones.some(zone => contains(zone, element)))];
 
     return draggables.map(({ element, kind }) => {
         if (kind == "range")
             return { element, to: [], reach: reachOf(element, findTrack(element)) };
 
         let places = kind == "native"
-            ? nativePlaces.filter(place => !place.contains(element))
+            ? nativePlaces.filter(place => !contains(place, element))
             : draggables.filter(other => other.kind == kind && other.element != element && looksLike(other.element, element)).map(other => other.element);
         let to = places.filter(place => fitsOnScreenWith(place, element)).flatMap(place => locate(place) ?? []);
         return { element, to, reach: kind == "pointer" || !to.length ? nearby() : undefined };
@@ -64,14 +65,14 @@ function detectHandles(locate: (element: HTMLElement) => Locator | undefined): F
 }
 
 function findDraggables() {
-    let draggables = Array.from(document.body.querySelectorAll<HTMLElement>("*")).flatMap(element => {
+    let draggables = selectAll("*").flatMap(element => {
         let kind = element instanceof HTMLElement && isVisible(element) ? draggableKind(element) : undefined;
         return kind ? [{ element, kind } satisfies Draggable] : [];
     });
     // The style that suggests dragging can be on a container as well as on what is dragged.
     return draggables.filter(({ element, kind }) => kind != "pointer"
         || !draggables.some(other => other.kind != "range" && other.element != element
-            && (element.contains(other.element) || other.kind == "native" && other.element.contains(element))));
+            && (contains(element, other.element) || other.kind == "native" && contains(other.element, element))));
 }
 
 /** No standard says what a script lets users drag, so this goes by what such elements usually need to work. */
@@ -84,7 +85,7 @@ function draggableKind(element: HTMLElement): Draggable["kind"] | undefined {
         return "range";
 
     let { cursor, touchAction } = getComputedStyle(element);
-    let startsGrab = cursor == "grab" && getComputedStyle(element.parentElement!).cursor != "grab";
+    let startsGrab = cursor == "grab" && getComputedStyle(parentOf(element)!).cursor != "grab";
     let isDescribed = /drag|sort/i.test(element.getAttribute("aria-roledescription") ?? "");
     return isDescribed || startsGrab || touchAction == "none" ? "pointer" : undefined;
 }
@@ -101,7 +102,7 @@ function findDropZones() {
 }
 
 function zonesIn(container: HTMLElement): HTMLElement[] {
-    return Array.from(container.children).flatMap(child => {
+    return childrenOf(container).flatMap(child => {
         if (!(child instanceof HTMLElement))
             return [];
 
@@ -124,8 +125,8 @@ function findTrack(element: HTMLElement) {
     let { width, height } = element.getBoundingClientRect();
     let track = element;
     let isLonger = () => track.offsetWidth > width * 2 || track.offsetHeight > height * 2;
-    while (!element.matches("input") && !isLonger() && track.parentElement)
-        track = track.parentElement;
+    while (!element.matches("input") && !isLonger() && track != document.documentElement)
+        track = parentOf(track) as HTMLElement;
 
     return track;
 }

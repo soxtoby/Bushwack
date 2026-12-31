@@ -131,6 +131,8 @@ Find elements the way a user would, by their role, label or text:
 
 An action needs exactly one visible match. Use `within` when there are several, or `nth` if nothing else tells them apart.
 
+Open shadow roots are treated as part of the page. Everything here finds what is inside them, `within` can start on one side and match on the other, and `nth` counts in the order things are shown. The same goes for conditions, exploration and the `text` that rules see. Closed shadow roots can't be seen into.
+
 ### Act and expect
 
 | Step | Does |

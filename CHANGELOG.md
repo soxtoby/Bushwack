@@ -10,6 +10,10 @@
 - `press` takes the function keys, `"Insert"` and `"ContextMenu"`.
 - `rightClicks` and `doubleClicks` options for `explore` to also right-click and double-click things, either those you give it or the ones it finds.
 
+### Changed
+
+- Locators, conditions, actions, exploration and the `text` that rules see now include open shadow roots, along with what their slots show. A locator that also matches something in one can become ambiguous.
+
 ## v0.1.2
 
 ### Added

@@ -1,6 +1,7 @@
 import type { Control } from "./driver.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 import { createFinder } from "./finder.js";
+import { closest, selectAll } from "./tree.js";
 
 let fileButtons = new WeakMap<HTMLElement, string>();
 
@@ -14,9 +15,9 @@ export function controls(): Control[] {
     let watched = window.bushwackWatch.locators.map(locator => new Set(query(locator)));
     let locate = createFinder();
 
-    return Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap(element => {
+    return selectAll(selector).flatMap(element => {
         let shown = isFileInput(element) ? standIns(element)[0] : isVisible(element) && element;
-        if (!shown || isDisabled(element) || shown.closest("[inert],[aria-hidden=true]"))
+        if (!shown || isDisabled(element) || closest(shown, "[inert],[aria-hidden=true]"))
             return [];
 
         if (element instanceof HTMLAnchorElement && (element.origin != location.origin || element.target && element.target != "_self"))

@@ -4,6 +4,8 @@ import type { Observation, Watch } from "./driver.js";
 import { gestures } from "./gestures.js";
 import { centerOf, handles } from "./handles.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
+import { screenText } from "./screen-text.js";
+import { closest, contains, elementAt, findRoots, followRoots, trees } from "./tree.js";
 
 declare global {
     interface Window {
@@ -23,8 +25,17 @@ let lastSnapshot = "";
 let wasAnimating = false;
 let scriptsRan = false;
 let lastTarget: HTMLElement | undefined;
+let observer = new MutationObserver(records => {
+    noteMutations(records);
+    sample();
+});
 window.bushwack = { read, prepare, mark, leave };
-addEventListener("DOMContentLoaded", () => scriptsRan = true, true);
+addEventListener("DOMContentLoaded", () => {
+    scriptsRan = true;
+    // The parser can add a shadow root to an element that is already on the page, which nothing reports.
+    if (active)
+        findRoots(document);
+}, true);
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
@@ -73,20 +84,45 @@ function leave() {
 function watchChanges() {
     if (!active) {
         active = true;
-        let markAndSample = () => {
-            dirty = true;
-            sample();
-        };
-        let markDirty = () => {
-            dirty = true;
-        };
-        new MutationObserver(markAndSample).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+        observeTree(document);
         for (let type of ["input", "change", "popstate", "hashchange"])
             addEventListener(type, markAndSample, true);
         for (let type of ["focusin", "focusout", "transitionend", "animationend", "resize", "load"])
             addEventListener(type, markDirty, true);
+        followRoots(root => {
+            dirty = true;
+            observeTree(root);
+            // These do not leave a shadow root, or not while focus stays inside it.
+            root.addEventListener("change", markAndSample, true);
+            for (let type of ["focusin", "focusout", "transitionend", "animationend", "load", "slotchange"])
+                root.addEventListener(type, markDirty, true);
+        });
         requestAnimationFrame(frame);
     }
+}
+
+function observeTree(tree: Document | ShadowRoot) {
+    observer.observe(tree, { subtree: true, attributes: true, childList: true, characterData: true });
+}
+
+function noteMutations(records: MutationRecord[]) {
+    if (!records.length)
+        return;
+
+    dirty = true;
+    for (let node of new Set(records.flatMap(({ addedNodes }) => Array.from(addedNodes)))) {
+        if (node.isConnected)
+            findRoots(node);
+    }
+}
+
+function markAndSample() {
+    dirty = true;
+    sample();
+}
+
+function markDirty() {
+    dirty = true;
 }
 
 function frame() {
@@ -96,12 +132,16 @@ function frame() {
 
 function cheapSnapshot() {
     let snapshot = location.href + "\0" + document.readyState + "\0";
-    for (let element of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select"))
-        snapshot += element.value + "\0" + ("checked" in element ? element.checked : "") + "\x1f";
+    for (let tree of trees()) {
+        for (let element of tree.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select"))
+            snapshot += element.value + "\0" + ("checked" in element ? element.checked : "") + "\x1f";
+    }
     return snapshot;
 }
 
 function sample(force = false, animating = finiteAnimations().length > 0) {
+    // Something can ask for a sample before the browser reports what has changed.
+    noteMutations(observer.takeRecords());
     let animatingChanged = animating || wasAnimating;
     wasAnimating = animating;
     let snapshot = cheapSnapshot();
@@ -120,7 +160,7 @@ function sample(force = false, animating = finiteAnimations().length > 0) {
         }
         return evaluate(kind, elements);
     });
-    let state = { url: location.href, text: document.body?.innerText ?? "", values };
+    let state = { url: location.href, text: screenText(), values };
     let key = JSON.stringify(state);
     if (force || key != previous) {
         previous = key;
@@ -175,7 +215,7 @@ function prepare(action: Action) {
             return null;
     }
 
-    let trigger = { ...point, end, native: element.closest("[draggable=true]") != null, matches: matches(element), timeMs: now() };
+    let trigger = { ...point, end, native: closest(element, "[draggable=true]") != null, matches: matches(element), timeMs: now() };
     lastTarget = element;
     afterAction = true;
     if (action.kind == "select") {
@@ -183,11 +223,11 @@ function prepare(action: Action) {
             throw new Error("Unavailable option " + action.value);
 
         element.value = action.value;
-        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (action.kind == "fill" || action.kind == "press") {
         element.focus();
-        if (document.activeElement != element)
+        if ((element.getRootNode() as Document | ShadowRoot).activeElement != element)
             throw new Error("Cannot focus " + JSON.stringify(action.target));
 
         if (action.kind == "fill") {
@@ -205,7 +245,7 @@ function prepare(action: Action) {
 function reach(element: HTMLElement) {
     element.scrollIntoView({ block: "center", behavior: "instant" });
     let { x, y } = centerOf(element);
-    return !isMoving(element) && element.contains(document.elementFromPoint(x, y)) ? { x, y } : undefined;
+    return !isMoving(element) && contains(element, elementAt(x, y)) ? { x, y } : undefined;
 }
 
 function findDragEnd(element: HTMLElement, to: Locator | Offset) {
@@ -242,7 +282,7 @@ function fieldValue(element: HTMLElement) {
 }
 
 function isMoving(element: HTMLElement) {
-    return finiteAnimations().some(effect => effect.target?.contains(element) && effect.getKeyframes().some(changesGeometry));
+    return finiteAnimations().some(effect => effect.target && contains(effect.target, element) && effect.getKeyframes().some(changesGeometry));
 }
 
 function changesGeometry({ offset, computedOffset, easing, composite, ...properties }: ComputedKeyframe) {
@@ -250,7 +290,7 @@ function changesGeometry({ offset, computedOffset, easing, composite, ...propert
 }
 
 function finiteAnimations() {
-    return document.getAnimations().flatMap(({ playState, effect }) =>
+    return trees().flatMap(tree => tree.getAnimations()).flatMap(({ playState, effect }) =>
         playState == "running" && effect instanceof KeyframeEffect && effect.getComputedTiming().endTime != Infinity ? [effect] : []);
 }
 

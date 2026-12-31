@@ -2,6 +2,7 @@ import type { Locator } from "./api.js";
 import type { Control, Gesture, Watch } from "./driver.js";
 import { isDisabled, isVisible, query } from "./elements.js";
 import { createLocator } from "./finder.js";
+import { closest, selectAll } from "./tree.js";
 
 /** Finds what each gesture can be used on. Nothing on the page says what responds to one, so without places to look this goes by what usually does. */
 export function gestures(wanted: NonNullable<Watch["gestures"]>, controls: readonly Control[]): Gesture[] {
@@ -27,7 +28,7 @@ function kindsOf(wanted: NonNullable<Watch["gestures"]>) {
 
 function elementsFor(places: true | readonly Locator[]) {
     let elements = places == true
-        ? Array.from(document.querySelectorAll<HTMLElement>("[role=option],[role=row],[role=treeitem],tr,li"))
+        ? selectAll("[role=option],[role=row],[role=treeitem],tr,li")
         : places.flatMap(place => query(place));
-    return elements.filter(element => isVisible(element) && !isDisabled(element) && !element.closest("[aria-hidden=true]"));
+    return elements.filter(element => isVisible(element) && !isDisabled(element) && !closest(element, "[aria-hidden=true]"));
 }
