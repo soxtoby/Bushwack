@@ -411,7 +411,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 if (!performed) {
                     discardFrame();
                     if ("target" in action)
-                        unusable.add(useOf(action.kind == "drag" || action.kind == "rightClick" ? action.kind : "use", action.target));
+                        unusable.add(useOf(action.kind == "drag" || action.kind == "doubleClick" || action.kind == "rightClick" ? action.kind : "use", action.target));
                 }
             }
         } while (action && !performed && (Date.now() < deadlineMs || attempts < available));

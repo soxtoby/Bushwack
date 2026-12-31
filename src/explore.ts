@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import {
-    chooseFile, click, drag, fill, online, reload, respond, rightClick, select, toFileSource,
+    chooseFile, click, doubleClick, drag, fill, online, reload, respond, rightClick, select, toFileSource,
     type Action, type Download, type DragPath, type FileSource, type Locator, type Navigation, type NetworkChange, type Step
 } from "./api.js";
 import type { Control, Gesture, Handle } from "./driver.js";
@@ -35,6 +35,8 @@ export interface Exploration extends Options {
     downloads?: boolean;
     /** Drags things as well as clicking them. Give paths to say what can go where, or `true` to work it out from the page. */
     drags?: boolean | DragPath | readonly DragPath[];
+    /** Double-clicks things as well as clicking them. Say what to double-click, or `true` for every button, link and similar control, and every item of a list, tree or table. */
+    doubleClicks?: boolean | Locator | readonly Locator[];
     /** Right-clicks things as well as clicking them, except on touch screens. Say what to right-click, or `true` for every control and every item of a list, tree or table. */
     rightClicks?: boolean | Locator | readonly Locator[];
     /** Turns these on and off now and then, in place of about one step in ten. */
@@ -58,8 +60,8 @@ export function explorer(options: Exploration) {
     let targetedChoices = fileChoices.flatMap(({ target, files }) => target ? [{ target, files }] : []);
     let sharedFiles = fileChoices.flatMap(({ target, files }) => target ? [] : files);
     let drags = !options.drags || options.drags == true ? options.drags || undefined : [options.drags].flat() as DragPath[];
-    let rightClicks = toGesturePlaces(options.rightClicks);
-    let discovery: Discovery = { drags, gestures: { ...rightClicks && { rightClick: rightClicks } } };
+    let [doubleClicks, rightClicks] = [options.doubleClicks, options.rightClicks].map(toGesturePlaces);
+    let discovery: Discovery = { drags, gestures: { ...doubleClicks && { doubleClick: doubleClicks }, ...rightClicks && { rightClick: rightClicks } } };
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
 
@@ -98,7 +100,7 @@ export function explorer(options: Exploration) {
                     : { key: "use", target: control.target, act: () => use(control, input) }),
                 ...handles.filter(handle => !isExcluded(handle)).map(handle =>
                     ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) })),
-                ...gestures.filter(gesture => !isExcluded(gesture)).map(({ kind, target }) => ({ key: kind, target, act: () => rightClick(target) }))
+                ...gestures.filter(gesture => !isExcluded(gesture)).map(({ kind, target }) => ({ key: kind, target, act: () => kind == "doubleClick" ? doubleClick(target) : rightClick(target) }))
             ].map(option => ({ ...option, key: screen + option.key + JSON.stringify(option.target) }));
             if (!options.length)
                 return;

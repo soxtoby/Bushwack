@@ -5,13 +5,27 @@ export interface Point {
     y: number;
 }
 
-export async function press(view: WebView, point: Point, touch: boolean) {
+let lastTapMs = 0;
+
+export async function press(view: WebView, point: Point, touch: boolean, clickCount: 1 | 2 = 1) {
     if (touch) {
         await touchTo(view, "touchStart", point);
         await touchTo(view, "touchEnd");
+        lastTapMs = Date.now();
     } else {
-        await view.click(point.x, point.y);
+        await view.click(point.x, point.y, { clickCount });
     }
+}
+
+/** Chrome counts taps by itself, but has to be told that a click of the mouse is the second one. */
+export async function doublePress(view: WebView, point: Point, touch: boolean) {
+    await press(view, point, touch);
+    await press(view, point, touch, 2);
+}
+
+/** Chrome counts taps in the same place until it has seen none for a while, so an earlier one would make the first of a pair the second. */
+export async function untilTapsAreSeparate() {
+    await Bun.sleep(Math.max(0, lastTapMs + 500 - Date.now()));
 }
 
 export async function drag(view: WebView, start: Point, end: Point, options: { touch: boolean; native: boolean }) {

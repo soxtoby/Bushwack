@@ -136,6 +136,7 @@ An action needs exactly one visible match. Use `within` when there are several, 
 | Step | Does |
 | --- | --- |
 | `click(target)` | Clicks |
+| `doubleClick(target)` | Clicks twice, for controls that respond to a double-click |
 | `rightClick(target)` | Clicks with the right mouse button, such as to open a context menu. Fails on a touch screen |
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
@@ -372,7 +373,7 @@ test("Explore booking", async () => {
 | `files` | [Files to choose from](#explore-with-files) wherever the page asks for one. Without this, file fields are left alone |
 | `downloads` | Set to `true` to also use links that download a file |
 | `drags` | Set to `true` to also [drag things](#explore-by-dragging), or say what can be dragged where |
-| `rightClicks` | Set to `true` to also [right-click things](#explore-with-other-clicks), or say which |
+| `doubleClicks`, `rightClicks` | Set to `true` to also [double-click or right-click things](#explore-with-other-clicks), or say which |
 | `network` | Network steps to turn on and off now and then, such as `[offline(), respond("POST /api/orders", { status: 503 })]`, for about one step in ten |
 | `runs` | How many separate walks to take (1 by default) |
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
@@ -436,12 +437,15 @@ Unlike the target of a step, `from` and `to` can match any number of elements. B
 
 ### Explore with other clicks
 
-Exploration only clicks unless you ask for more. With `rightClicks: true`, it also right-clicks the controls it finds and the items of lists, trees and tables. Then it uses the menu that opens, like any other part of the page.
+Exploration only clicks once unless you ask for more. With `doubleClicks: true` or `rightClicks: true`, it also double-clicks or right-clicks the controls it finds and the items of lists, trees and tables. If that opens a menu, it goes on to use it, like any other part of the page.
 
-Nothing on a page says what has a context menu, so it is faster to say where to look:
+Nothing on a page says what responds to these, so it is faster to say where to look:
 
 ```ts
-await ui.explore({ rightClicks: [role("row"), testId("toolbar")] });
+await ui.explore({
+    doubleClicks: role("treeitem"),
+    rightClicks: [role("row"), testId("toolbar")]
+});
 ```
 
 These can match any number of elements. Nothing is right-clicked on a touch screen, because Chrome doesn't open context menus for simulated touches.

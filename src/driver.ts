@@ -33,7 +33,7 @@ export interface Area {
 
 /** Something to do to an element that it may respond to in its own way, unlike a plain click. */
 export interface Gesture {
-    kind: "rightClick";
+    kind: "doubleClick" | "rightClick";
     target: Locator;
     matches: number[];
 }

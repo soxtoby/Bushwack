@@ -4,7 +4,7 @@ import type { Action, Diagnostic, FileSource, Navigation, NetworkChange } from "
 import { collectDownloads, type Downloads } from "./downloads.js";
 import type { Observation, Reading, Session, Setup, Trigger, Watch } from "./driver.js";
 import { controlNetwork, type Network, type NetworkRules } from "./network.js";
-import { drag, press, type Point } from "./pointer.js";
+import { doublePress, drag, press, untilTapsAreSeparate, type Point } from "./pointer.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -532,6 +532,9 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
         // Chrome only sends a page `contextmenu` for a real finger, so holding a simulated one would test nothing.
         throw new Error("Cannot right-click on a touch screen");
 
+    if (touch && action.kind == "doubleClick")
+        await untilTapsAreSeparate();
+
     let deadlineMs = Date.now() + waitMs;
     let target: Trigger & Point & { end?: Point; native: boolean } | null = null;
     do {
@@ -554,6 +557,8 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
 
     if (action.kind == "click")
         await press(view, target, touch);
+    else if (action.kind == "doubleClick")
+        await doublePress(view, target, touch);
     else if (action.kind == "rightClick")
         await view.click(target.x, target.y, { button: "right" });
     else if (action.kind == "drag")

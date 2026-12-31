@@ -5,7 +5,8 @@
 ### Added
 
 - `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.
-- `rightClicks` option for `explore` to also right-click things, either those you give it or the ones it finds.
+- `doubleClick(target)` step that clicks twice, so the page gets a `dblclick` after the two clicks.
+- `rightClicks` and `doubleClicks` options for `explore` to also right-click and double-click things, either those you give it or the ones it finds.
 
 ## v0.1.2
 

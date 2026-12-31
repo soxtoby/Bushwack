@@ -10,7 +10,7 @@ export function gestures(wanted: NonNullable<Watch["gestures"]>, controls: reado
 
     return kindsOf(wanted).flatMap(kind => {
         let places = wanted[kind]!;
-        let usual = places == true ? controls.filter(({ type }) => type != "file") : [];
+        let usual = places == true ? controls.filter(({ type }) => kind == "doubleClick" ? type == "click" : type != "file") : [];
         let found = [...usual, ...elementsFor(places).flatMap(element => {
             let target = locate(element);
             return target ? [{ target, matches: watched.flatMap((set, index) => set.has(element) ? [index] : []) }] : [];
