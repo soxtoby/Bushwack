@@ -10,6 +10,13 @@
 - `expectDownload(name, check, argument)` step that waits for the page to download a file and can check its contents.
 - `page.downloads` in `settled` rules lists the files downloaded so far.
 - `files` option for `explore` to choose files wherever the page asks for one, and `downloads` to use download links.
+- `offline()` and `online()` steps that disconnect and reconnect the network, including for service workers.
+- `respond(request, reply)` step that answers matching requests with a fixed reply, and `respond` option for `browser` that answers them with a function.
+- `network` option for `explore` to turn any of those steps on and off now and then.
+
+### Fixed
+
+- A link to a page that cannot be loaded now fails the run and says so, instead of leaving it on Chrome's error page.
 
 ## v0.1.1
 

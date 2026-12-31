@@ -1,4 +1,4 @@
-import type { Action, Condition, Diagnostic, Locator, Navigation, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
+import type { Action, Condition, Diagnostic, Locator, Navigation, NetworkChange, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Trigger, Watch } from "./driver.js";
 
 export class Violation extends Error {
@@ -78,7 +78,7 @@ export class Monitor {
             (formula.kind == "after" || formula.kind == "when") && !this.hits[ruleName] ? [ruleName] : []);
     }
 
-    action(action: Action | Navigation, trigger: Trigger) {
+    action(action: Action | Navigation | NetworkChange, trigger: Trigger) {
         this.lastActionMs = trigger.timeMs;
         this.stepsBeforeLastAction = this.performed.length - 1;
         this.openedDocument = !!trigger.newDocument;

@@ -46,7 +46,13 @@ export type Navigation =
 /** The check is the source of a function that runs in the page, so a step read back from JSON still works. */
 export type PageExpectation = { kind: "expectPage"; description: string; check: string; argument?: unknown };
 export type DownloadExpectation = { kind: "expectDownload"; name: FileName; check?: string; argument?: unknown };
-export type Step = Action | Navigation | Expectation | PageExpectation | DownloadExpectation;
+/** Changes how the network behaves until another step changes it back. */
+export type NetworkChange =
+    | { kind: "offline" }
+    | { kind: "online" }
+    | { kind: "respond"; request: string; reply?: Reply };
+export type Reply = { status?: number; headers?: Record<string, string>; json?: unknown; body?: string } | { failed: true };
+export type Step = Action | Navigation | NetworkChange | Expectation | PageExpectation | DownloadExpectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
@@ -61,6 +67,16 @@ export let reload = (): Navigation => ({ kind: "reload" });
 export let back = (): Navigation => ({ kind: "back" });
 /** The address can be relative to the application URL. */
 export let open = (url: string): Navigation => ({ kind: "open", url });
+
+export let offline = () => ({ kind: "offline" }) satisfies NetworkChange;
+export let online = () => ({ kind: "online" }) satisfies NetworkChange;
+/** Answers matching requests with `reply`, or lets them through again if there is none. The request is an address with an optional method, such as "POST /api/orders/*". */
+export let respond = (request: string, reply?: Reply) => {
+    if (!/^([A-Z]+ )?(\/|https?:|\*)/.test(request))
+        throw new TypeError("Expected a request such as \"POST /api/orders\", not " + JSON.stringify(request));
+
+    return { kind: "respond", request, reply } satisfies NetworkChange;
+};
 
 export interface Condition<Value = string> {
     kind: "visible" | "hidden" | "disabled" | "enabled" | "readOnly" | "editable" | "value";

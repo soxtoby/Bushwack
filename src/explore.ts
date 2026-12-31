@@ -1,5 +1,8 @@
 import * as fc from "fast-check";
-import { chooseFile, click, fill, reload, select, toFileSource, type Action, type Download, type FileSource, type Locator, type Navigation } from "./api.js";
+import {
+    chooseFile, click, fill, online, reload, respond, select, toFileSource,
+    type Action, type Download, type FileSource, type Locator, type Navigation, type NetworkChange, type Step
+} from "./api.js";
 import type { Control } from "./driver.js";
 import { latestDownload } from "./files.js";
 import type { Scenario } from "./scenario.js";
@@ -22,6 +25,8 @@ export interface Exploration extends Options {
     files?: readonly (string | FileSource)[];
     /** Uses links that download a file. Without this, only buttons can start a download. */
     downloads?: boolean;
+    /** Turns these on and off now and then, in place of about one step in ten. */
+    network?: readonly Exclude<NetworkChange, { kind: "online" }>[];
 }
 
 export interface Screen {
@@ -29,10 +34,12 @@ export interface Screen {
     controls: Control[];
     /** What the page has downloaded so far in the walk. */
     downloads: readonly Download[];
+    /** The steps taken so far in the run. */
+    steps: readonly Step[];
 }
 
 export function explorer(options: Exploration) {
-    let { inputs = [], exclude = [], steps = 20, reloads = false, downloads = false } = options;
+    let { inputs = [], exclude = [], steps = 20, reloads = false, downloads = false, network = [] } = options;
     let files = options.files?.map(toFileSource) ?? [];
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
@@ -44,15 +51,18 @@ export function explorer(options: Exploration) {
         custom: fc.tuple(...inputs.map(([, arbitrary]) => arbitrary)),
         // Generating these when they are not wanted would change every other choice that a seed makes.
         ...reloads && { reload: fc.oneof({ weight: 9, arbitrary: fc.constant(false) }, { weight: 1, arbitrary: fc.constant(true) }) },
-        ...files.length && { file: fc.nat() }
+        ...files.length && { file: fc.nat() },
+        ...network.length && { network: fc.oneof({ weight: 9, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary: fc.nat() }) }
     });
     let tried = new Set<string>();
     return {
         locators: [...exclude, ...inputs.map(([locator]) => locator)],
         walks: fc.array(choice, { minLength: steps, maxLength: steps }),
-        choose({ url, controls, downloads: downloaded }: Screen, input: typeof choice extends fc.Arbitrary<infer T> ? T : never): Action | Navigation | undefined {
+        choose({ url, controls, downloads: downloaded, steps: taken }: Screen, input: typeof choice extends fc.Arbitrary<infer T> ? T : never): Action | Navigation | NetworkChange | undefined {
             if (input.reload)
                 return reload();
+            if (input.network != null)
+                return toggle(network[input.network % network.length]!, taken);
 
             let availableFiles = files.filter(source => !("download" in source) || latestDownload(source.download, downloaded));
             let eligible = controls.filter(({ type, matches }) => !matches.some(index => index < exclude.length)
@@ -95,3 +105,10 @@ export function explorer(options: Exploration) {
     };
 }
 
+function toggle(change: Exclude<NetworkChange, { kind: "online" }>, taken: readonly Step[]): NetworkChange {
+    if (change.kind == "offline")
+        return taken.findLast(step => step.kind == "offline" || step.kind == "online")?.kind == "offline" ? online() : change;
+
+    let latest = taken.findLast(step => step.kind == "respond" && step.request == change.request);
+    return JSON.stringify(latest) == JSON.stringify(change) ? respond(change.request) : change;
+}

@@ -142,12 +142,14 @@ An action needs exactly one visible match. Use `within` when there are several.
 | `reload()` | Reloads the page |
 | `back()` | Goes back, as the browser's Back button does |
 | `open("/settings")` | Opens another address in your app |
+| `offline()`, `online()` | Disconnects the browser from the network, or connects it again |
+| `respond("POST /api/orders", { status: 503 })` | [Fakes the reply](#go-offline-or-fake-replies) to matching requests |
 | `expectVisible(target)` | Waits for the target to be visible |
 | `expectState(condition)` | Waits for any condition to hold |
 | `expectPage(description, check, argument)` | Waits for a function that runs in the page to return `true` |
 | `expectDownload(name, check, argument)` | Waits for the page to download a file |
 
-`reload`, `back` and `open` keep cookies and stored data, so you can check what survives. They wait for the page to finish changing and for its requests to end before leaving it. Expectations that follow are only met by the new page.
+`reload`, `back` and `open` keep cookies and stored data, so you can check what survives. These and the network steps wait for the page to finish changing and for its requests to end first. Expectations after a new page opens are only met by that page.
 
 The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
 
@@ -195,6 +197,47 @@ await ui.run([
 ```
 
 The check works like the one for `expectPage`: it runs in the browser and can't use variables from your test. To check downloads with your own code or a library, write a [`settled` rule](#check-behind-the-ui) that reads `page.downloads`.
+
+### Go offline or fake replies
+
+Use `offline` to see how your app copes without a connection, and `respond` to give it replies that are hard to get from a real server:
+
+```ts
+await ui.run([
+    respond("POST /api/orders", { status: 503 }),
+    click(button("Order")),
+    expectVisible(text("Try again later")),
+    respond("POST /api/orders"),
+    click(button("Order")),
+    expectVisible(text("Ordered"))
+]);
+```
+
+A reply can have a `status`, `headers` and either `json` or a text `body`, or be `{ failed: true }` for a request that gets no reply at all. It lasts until the end of the run or another `respond` step for the same request. Leave the reply out to let requests through again.
+
+The method is optional, and `*` matches any characters. An address that starts with `/` is on your app's own origin. An address without a query matches any query.
+
+These steps are plain data, so they work in a replay line. To base a reply on the request, use the `respond` option instead. It gets a standard `Request`, and returns a `Response` or nothing to let the request through:
+
+```ts
+let orders: string[] = [];
+
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000",
+    reset: () => { orders = []; },
+    async respond(request) {
+        if (request.method == "POST" && request.url.endsWith("/api/orders")) {
+            orders.push((await request.json()).drink);
+            return Response.json({ position: orders.length });
+        }
+    }
+});
+```
+
+The function runs in your test, so it can use your variables and keep state. Clear that state in `reset` so every run starts the same. It applies to everything `ui` does, including exploring and replaying, and a `respond` step takes priority over it.
+
+Fakes also cover requests from service workers, and to origins that aren't in `allowedOrigins`. `noFailedRequests` ignores failures caused by `offline` and `respond` steps, but not ones returned by the `respond` option.
 
 ## Write rules
 
@@ -324,6 +367,7 @@ test("Explore booking", async () => {
 | `reloads` | Set to `true` to also reload the page now and then, for about one step in ten |
 | `files` | Files to choose from wherever the page asks for one, such as `["photo.png", file("notes.txt", "Two limes")]`. Without this, file fields are left alone |
 | `downloads` | Set to `true` to also use links that download a file |
+| `network` | Network steps to turn on and off now and then, such as `[offline(), respond("POST /api/orders", { status: 503 })]`, for about one step in ten |
 | `runs` | How many separate walks to take (1 by default) |
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
 | `seed` | Repeats the same random choices |
@@ -336,6 +380,8 @@ expect(runs.some(run => run.endedEarly)).toBe(false);
 ```
 
 To try restoring what your app exports, include `downloaded("backup.json")` in `files`. It is used once the page has downloaded that file. A button that opens a file chooser is clicked first, as if the user had canceled, and given files after that.
+
+With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
 Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
 

@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Driver } from "./driver.js";
-import type { ScreenOptions, Tab } from "./webview.js";
+import { answerWith } from "./respond.js";
+import type { ScreenOptions, Tab, TabSetup } from "./webview.js";
 
 export type { ScreenOptions };
 
@@ -49,7 +50,8 @@ export function webview({ args = [], screen = { width: 1280, height: 900 } }: We
             let tab = takeIdleTab(JSON.stringify(args)) ?? await createTab(args);
             return {
                 ...tab,
-                open: (url, watch, allowedOrigins, setup) => tab.open(url, watch, allowedOrigins, setup, screen),
+                open: (url, watch, allowedOrigins, { respond, ...setup }) =>
+                    tab.open(url, watch, allowedOrigins, { ...setup, respond: respond && answerWith(respond) }, screen),
                 async close() {
                     tab.leave();
                     if (!tab.stopped)
@@ -110,24 +112,43 @@ function subprocess(args: readonly string[]): PooledTab {
     let worker = spawn(executable, [fileURLToPath(new URL(entry, import.meta.url)), ...args], {
         env, windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
     });
-    let lines = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
     let error: Error | undefined;
     let stopped = false;
+    let respond: TabSetup["respond"];
+    let answers: ((response: { value?: any; error?: string }) => void)[] = [];
     worker.on("exit", () => stopped = true);
     worker.on("error", cause => error = cause);
     worker.stdin.on("error", cause => error = cause);
+    createInterface({ input: worker.stdout })
+        .on("line", async line => {
+            let { request, ...response } = JSON.parse(line);
+            if (request)
+                send({ answer: { id: request.id, value: await respond?.(request) } });
+            else
+                answers.shift()?.(response);
+        })
+        .on("close", () => {
+            stopped = true;
+            for (let answer of answers.splice(0))
+                answer({ error: String(error ?? "WebView worker stopped unexpectedly") });
+        });
 
-    async function call<K extends keyof Tab>(method: K, ...args: Parameters<Tab[K]>): Promise<Awaited<ReturnType<Tab[K]>>> {
-        worker.stdin.write(JSON.stringify({ method, args }) + "\n");
-        let line = await lines.next();
-        if (line.done)
+    async function call<K extends keyof Tab>(method: K, ...args: unknown[]): Promise<Awaited<ReturnType<Tab[K]>>> {
+        if (stopped)
             throw error ?? new Error("WebView worker stopped unexpectedly");
 
-        let response = JSON.parse(line.value);
+        let response = await new Promise<{ value?: any; error?: string }>(resolve => {
+            answers.push(resolve);
+            send({ method, args });
+        });
         if (response.error)
             throw new Error(response.error);
 
         return response.value;
+    }
+
+    function send(message: unknown) {
+        worker.stdin.write(JSON.stringify(message) + "\n");
     }
 
     return {
@@ -140,7 +161,11 @@ function subprocess(args: readonly string[]): PooledTab {
             for (let handle of handles)
                 idle ? handle.unref?.() : handle.ref?.();
         },
-        open: (...args) => call("open", ...args),
+        open(url, watch, allowedOrigins, setup, screen) {
+            // The worker cannot be sent a function, so it asks for each answer.
+            respond = setup.respond;
+            return call("open", url, watch, allowedOrigins, { ...setup, respond: !!respond }, screen);
+        },
         read: (...args) => call("read", ...args),
         perform: (...args) => call("perform", ...args),
         evaluate: (...args) => call("evaluate", ...args),

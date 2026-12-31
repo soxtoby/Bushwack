@@ -7,6 +7,11 @@ export function describe(step: Step): string {
         case "reload": return "Reload page";
         case "back": return "Go back";
         case "open": return "Open " + step.url;
+        case "offline": return "Go offline";
+        case "online": return "Go online";
+        case "respond": return step.reply
+            ? withDetail("Fake " + step.request, "failed" in step.reply ? "failed" : String(step.reply.status ?? 200))
+            : "Stop faking " + step.request;
         case "expect": return withDetail("Expect " + step.condition.kind + " " + describeLocator(step.condition.target), step.condition.value);
         case "expectPage": return "Expect " + step.description;
         case "expectDownload": return "Expect download " + describeFileName(step.name);

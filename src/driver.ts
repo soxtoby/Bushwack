@@ -1,4 +1,4 @@
-import type { Action, Condition, Diagnostic, Download, Locator, Navigation, State } from "./api.js";
+import type { Action, Condition, Diagnostic, Download, Locator, Navigation, NetworkChange, State } from "./api.js";
 
 export interface Observation extends State {
     values: (boolean | string | null)[];
@@ -45,6 +45,8 @@ export interface Setup {
     beforeLoad?: string;
     /** Runs to completion on a blank page that shares the app's storage, before the app opens. */
     seed?: string;
+    /** Answers a request in place of the network. Any that it returns nothing for go ahead. It never rejects. */
+    respond?: (request: Request) => Promise<Response | undefined>;
 }
 
 export interface Session {
@@ -52,7 +54,7 @@ export interface Session {
     open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: Setup): Promise<void>;
     read(discover: boolean): Promise<Reading>;
     /** Resolves to null if the target cannot be acted on, or no page is reached, within `waitMs`. An address to open is always absolute, and so are the paths of files to choose. */
-    perform(action: Action | Navigation, waitMs: number): Promise<Trigger | null>;
+    perform(action: Action | Navigation | NetworkChange, waitMs: number): Promise<Trigger | null>;
     evaluate(script: string): Promise<unknown>;
     screenshot(): Promise<string>;
     close(): Promise<void>;

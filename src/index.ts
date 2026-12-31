@@ -1,19 +1,20 @@
 import * as fc from "fast-check";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Download, DownloadExpectation, Expectation, Locator, Navigation, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
+import type { Action, Download, DownloadExpectation, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
 import { describe } from "./describe.js";
 import type { Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options, type Screen } from "./explore.js";
 import { createFiles, describeFileName, hasName } from "./files.js";
 import { Monitor, Violation } from "./monitor.js";
 import { callInPage, limitInPage, toSource, type PageScript } from "./page.js";
+import type { Respond } from "./respond.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
 import { chooseSteps, isFixed, type Scenario } from "./scenario.js";
 
 export * from "./api.js";
 export type * from "./driver.js";
-export type { Exploration, Options, PageScript, Scenario };
+export type { Exploration, Options, PageScript, Respond, Scenario };
 export { Failure, htmlReport, regression, type Report, type Result, type Trace } from "./report.js";
 
 export interface Config {
@@ -25,6 +26,8 @@ export interface Config {
     beforeLoad?: PageScript;
     /** Runs once in each run, before the app opens, on a blank page that shares the app's storage. The app opens once it finishes. */
     seed?: PageScript;
+    /** Answers requests in place of the network, for as long as the run lasts. Any that it returns nothing for go ahead. */
+    respond?: Respond;
     rules?: readonly Rule[];
     /** Origins the app may request things from, besides its own. */
     allowedOrigins?: readonly string[];
@@ -33,7 +36,7 @@ export interface Config {
     timeoutMs?: number;
 }
 
-type Choose = (screen: Screen) => Action | Navigation | undefined;
+type Choose = (screen: Screen) => Action | Navigation | NetworkChange | undefined;
 
 export function browser(config: Config) {
     if (!["http:", "https:"].includes(new URL(config.url).protocol))
@@ -195,6 +198,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let checksPassed = false;
     let failedCheck: { error: unknown; activeMs: number } | undefined;
     let hasRules = (config.rules?.length ?? 0) > 0;
+    let respondError: Error | undefined;
     let files = createFiles();
     let downloads: Download[] = [];
     let expectedDownloads = new Set<Download>();
@@ -220,6 +224,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             while (monitor.waiting);
         }
     } catch (error) {
+        if (respondError)
+            throw respondError;
+
         // A failed request or logged error usually explains what went wrong after it, so one still waiting to be judged is reported first.
         monitor.judgeDiagnostics();
         throw error;
@@ -231,10 +238,24 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         startFrame();
         await session.open(config.url, monitor.watch, config.allowedOrigins ?? [], {
             beforeLoad: config.beforeLoad && toSource(config.beforeLoad),
-            seed: config.seed && limitInPage(toSource(config.seed), timeoutMs, 'Promise.reject(new Error("It did not finish"))')
+            seed: config.seed && limitInPage(toSource(config.seed), timeoutMs, 'Promise.reject(new Error("It did not finish"))'),
+            respond: config.respond && answerRequest
         });
         await read();
         await takeScreenshot();
+    }
+
+    async function answerRequest(request: Request) {
+        try {
+            let response = await config.respond!(request) ?? undefined;
+            if (response?.bodyUsed)
+                throw new Error("The body of the response has already been used");
+
+            return response;
+        } catch (error) {
+            respondError ??= new Error("The respond function failed: " + (error instanceof Error ? error.message : error), { cause: error });
+            return Response.error();
+        }
     }
 
     function take(step: Step) {
@@ -244,7 +265,10 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             case "expectDownload": return expectDownload(step);
             case "reload":
             case "back":
-            case "open": return navigate(step);
+            case "open":
+            case "offline":
+            case "online":
+            case "respond": return changeSurroundings(step);
             default: return act(step);
         }
     }
@@ -260,11 +284,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await takeScreenshot();
     }
 
-    /** Nothing on the page shows when a user would move on, so the last action gets the time that exploration would give it. */
-    async function navigate(navigation: Navigation) {
+    /** Nothing on the page shows when a user would move on or lose their connection, so the last action gets the time that exploration would give it. */
+    async function changeSurroundings(step: Navigation | NetworkChange) {
         await settle();
-        startFrame(navigation);
-        await perform(navigation, timeoutMs);
+        startFrame(step);
+        await perform(step, timeoutMs);
         await takeScreenshot();
     }
 
@@ -356,7 +380,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let unusable = new Set<string>();
         let attempts = 0;
         let available = 0;
-        let action: Action | Navigation | undefined;
+        let action: Action | Navigation | NetworkChange | undefined;
         let performed = false;
         do {
             action = await findAction(screen => {
@@ -389,14 +413,14 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     /** Chooses from the controls on the page. A page can look finished while it is still loading or fading in, so one with nothing to choose is given time to show something. */
     async function findAction(choose: Choose) {
         let deadlineMs: number | undefined;
-        let action: Action | Navigation | undefined;
+        let action: Action | Navigation | NetworkChange | undefined;
         do {
             await settle();
             let { controls, diagnostics } = await read(true);
             if (diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
 
-            action = choose({ controls, url: monitor.latest!.url, downloads });
+            action = choose({ controls, url: monitor.latest!.url, downloads, steps: trace.steps });
             deadlineMs ??= Date.now() + timeoutMs;
         } while (!action && Date.now() < deadlineMs);
 
@@ -408,7 +432,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await waitUntil(reading => !isChanging(reading), () => "Page did not settle", nextFrame);
     }
 
-    async function perform(action: Action | Navigation, waitMs: number) {
+    async function perform(action: Action | Navigation | NetworkChange, waitMs: number) {
         let trigger = "target" in action
             ? await session.perform(await withLocalFiles(await config.resolve?.(action) ?? action), waitMs)
             : await session.perform(action.kind == "open" ? resolveAddress(config, action) : action, timeoutMs);
@@ -490,7 +514,13 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         if (reading.observations.length || reading.diagnostics.length || reading.downloads?.length)
             checksPassed = false;
 
+        if (respondError)
+            throw respondError;
+
         monitor.observe(reading);
+        if (monitor.latest?.url.startsWith("chrome-error:"))
+            throw new Error("The page could not be loaded");
+
         monitor.checkClock(Date.now());
         return reading;
     }

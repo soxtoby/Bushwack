@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
 import {
-    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Navigation, type Observation, eventually, expectState, expectVisible,
+    type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Navigation, type NetworkChange, type Observation, eventually, expectState, expectVisible,
     field, fill, hidden, noFailedRequests, press, reload, requestsExcept, type Result, rule, settled, text
 } from "bushwack";
 import { capture } from "./capture.js";
@@ -512,7 +512,7 @@ interface FakePage {
 
 interface FakeBehavior {
     opening?: Partial<FakePage>;
-    act?(page: FakePage, action: Action | Navigation): void;
+    act?(page: FakePage, action: Action | Navigation | NetworkChange): void;
     discover?(page: FakePage): Control[];
 }
 

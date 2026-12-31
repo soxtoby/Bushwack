@@ -1,8 +1,9 @@
 import { WebView } from "bun";
 import { join } from "node:path";
-import type { Action, Diagnostic, FileSource, Navigation } from "./api.js";
+import type { Action, Diagnostic, FileSource, Navigation, NetworkChange } from "./api.js";
 import { collectDownloads, type Downloads } from "./downloads.js";
 import type { Control, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
+import { controlNetwork, type Network, type NetworkRules } from "./network.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -19,10 +20,14 @@ export interface ScreenOptions {
     touch?: boolean;
 }
 
+export interface TabSetup extends Omit<Setup, "respond"> {
+    respond?: NetworkRules["respond"];
+}
+
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
 export interface Tab extends Omit<Session, "open"> {
     /** Every open sets the screen, so a tab does not keep the one its last session had. */
-    open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: Setup, screen: ScreenOptions): Promise<void>;
+    open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: TabSetup, screen: ScreenOptions): Promise<void>;
     /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
     leave(): void;
 }
@@ -32,7 +37,10 @@ export function createTab(args: readonly string[]): Tab {
     let diagnostics: Diagnostic[] = [];
     let observations: Observation[] = [];
     let pending = new Set<string>();
-    let requestUrls = new Map<string, string>();
+    let requests = new Map<string, { url: string; faked: boolean; offline: boolean }>();
+    /** Only present once a run has needed it, because it takes a second tab. */
+    let network: Network | undefined;
+    let networkRules: NetworkRules;
     let view: WebView | undefined;
     let downloads: Downloads;
     /** Whether the page has opened a file chooser since the last reading. */
@@ -50,6 +58,8 @@ export function createTab(args: readonly string[]): Tab {
             if (view && !await left) {
                 view.close();
                 downloads.close();
+                network?.close();
+                network = undefined;
                 view = undefined;
             }
             let reused = !!view;
@@ -58,20 +68,15 @@ export function createTab(args: readonly string[]): Tab {
             diagnostics = [];
             observations = [];
             pending.clear();
-            requestUrls.clear();
+            requests.clear();
             downloads.clear();
             openedFileChooser = false;
 
             pageOrigin = new URL(url).origin;
             let origins = [pageOrigin, ...allowedOrigins];
+            await network?.reset();
             await clearState(view, reused);
-            let nextBlockedKey = JSON.stringify(origins);
-            if (nextBlockedKey != blockedKey) {
-                await view.cdp("Network.setBlockedURLs", {
-                    urlPatterns: [...origins.map(origin => ({ urlPattern: origin + "/*", block: false })), { urlPattern: "*://*:*/*", block: true }]
-                });
-                blockedKey = nextBlockedKey;
-            }
+            await replaceBlocking(view, origins);
             await replaceScreen(view, screen);
 
             dirtyOrigins.add(pageOrigin);
@@ -81,6 +86,14 @@ export function createTab(args: readonly string[]): Tab {
             }
             await replaceDocumentScript(view, "watch", "window.bushwackWatch=" + JSON.stringify(watch));
             await replaceDocumentScript(view, "beforeLoad", setup.beforeLoad && reportFailure(setup.beforeLoad));
+            networkRules = { appUrl: url, allowedOrigins, respond: setup.respond };
+            if (network)
+                await network.use(networkRules);
+            else if (setup.respond)
+                await useNetwork();
+            if (network)
+                await liftBlocking();
+
             let { errorText } = await view.cdp<{ errorText?: string }>("Page.navigate", { url });
             if (errorText)
                 throw new Error("Could not open " + url + ": " + errorText);
@@ -99,13 +112,19 @@ export function createTab(args: readonly string[]): Tab {
                 pending: page == null || page.loading || pending.size > 0 || downloads.pending || view!.loading
             };
         },
-        perform: (action, waitMs) => "target" in action ? perform(view!, action, waitMs, !!currentScreen?.touch) : navigate(view!, action, waitMs, arrivals),
+        async perform(action, waitMs) {
+            if ("target" in action)
+                return perform(view!, action, waitMs, !!currentScreen?.touch);
+
+            return isNavigation(action) ? navigate(view!, action, waitMs, arrivals) : changeNetwork(action);
+        },
         evaluate: script => view!.evaluate(script),
         screenshot: () => view!.screenshot({ encoding: "base64" }),
         leave() {
             if (!view)
                 return;
 
+            network?.leave();
             let current = view;
             let aborted = false;
             left = Promise.race([
@@ -120,8 +139,26 @@ export function createTab(args: readonly string[]): Tab {
             view?.close();
             if (view)
                 downloads.close();
+            network?.close();
         }
     };
+
+    async function changeNetwork(change: NetworkChange): Promise<Trigger> {
+        await useNetwork();
+        // The page can react as soon as the network changes, so the time is taken before that.
+        let timeMs = (await markPage(view!))?.timeMs ?? Date.now();
+        await network!.change(change);
+        await liftBlocking();
+        return { timeMs, matches: [] };
+    }
+
+    async function useNetwork() {
+        if (!network) {
+            let { targetInfo } = await view!.cdp<{ targetInfo: { targetId: string } }>("Target.getTargetInfo");
+            network = await controlNetwork(targetInfo.targetId, () => openBlankView(args));
+            await network.use(networkRules);
+        }
+    }
 
     async function createView() {
         let newView = new WebView({
@@ -179,29 +216,29 @@ export function createTab(args: readonly string[]): Tab {
         events.addEventListener("Page.fileChooserOpened", () => openedFileChooser = true);
         events.addEventListener("Network.requestWillBeSent", event => {
             let { type, requestId, request } = (event as MessageEvent).data;
-            requestUrls.set(requestId, request.url);
+            requests.set(requestId, { url: request.url, faked: !!network?.isFaked(request), offline: !!network?.offline });
             if (type == "Fetch" || type == "XHR")
                 pending.add(requestId);
         });
         events.addEventListener("Network.loadingFinished", event => pending.delete((event as MessageEvent).data.requestId));
         events.addEventListener("Network.loadingFailed", event => {
             let { requestId, errorText, canceled, blockedReason } = (event as MessageEvent).data;
-            let url = requestUrls.get(requestId);
+            let { url, faked, offline } = requests.get(requestId) ?? {};
             pending.delete(requestId);
             if (blockedReason == "inspector")
                 diagnostics.push({ kind: "network", url, message: "Blocked " + url + " because its origin is not in allowedOrigins" });
-            else if (!canceled)
+            else if (!canceled && !faked && !offline && !network?.offline)
                 diagnostics.push({ kind: "network", url, message: errorText + " " + (url ?? "") });
         });
         events.addEventListener("Network.responseReceived", event => {
-            let { type, response: { status, url } } = (event as MessageEvent).data;
+            let { type, requestId, response: { status, url } } = (event as MessageEvent).data;
             let origin = httpOrigin(url);
             if (origin) {
                 dirtyOrigins.add(origin);
                 if (type == "Document" && origin != pageOrigin)
                     dirtyFrameOrigins.add(origin);
             }
-            if (status >= 400)
+            if (status >= 400 && !requests.get(requestId)?.faked)
                 diagnostics.push({ kind: "http", url, status, message: status + " " + url });
         });
     }
@@ -221,6 +258,24 @@ export function createTab(args: readonly string[]): Tab {
         }
     }
 
+    async function replaceBlocking(currentView: WebView, origins: readonly string[]) {
+        let key = JSON.stringify(origins);
+        if (key != blockedKey) {
+            await currentView.cdp("Network.setBlockedURLs", {
+                urlPatterns: [...origins.map(origin => ({ urlPattern: origin + "/*", block: false })), { urlPattern: "*://*:*/*", block: true }]
+            });
+            blockedKey = key;
+        }
+    }
+
+    /** Chrome refuses a blocked request before it can be answered, so once requests are held it is up to whatever holds them. */
+    async function liftBlocking() {
+        if (network!.intercepting && blockedKey) {
+            await view!.cdp("Network.setBlockedURLs", { urlPatterns: [] });
+            blockedKey = undefined;
+        }
+    }
+
     /** The size of a WebView includes Chrome's window, which takes a different amount on each platform, so the page's size is set separately. */
     async function replaceScreen(currentView: WebView, screen: ScreenOptions) {
         if (JSON.stringify(screen) == JSON.stringify(currentScreen))
@@ -234,6 +289,13 @@ export function createTab(args: readonly string[]): Tab {
         await currentView.cdp("Emulation.setTouchEmulationEnabled", { enabled: touch });
         currentScreen = screen;
     }
+}
+
+/** Bun establishes the CDP session on the first navigation. */
+async function openBlankView(args: readonly string[]) {
+    let view = new WebView({ backend: chromeBackend(args) });
+    await view.navigate("about:blank");
+    return view;
 }
 
 export function chromeBackend(args: readonly string[]): WebView.Backend {
@@ -392,6 +454,10 @@ async function loadInstrumentation() {
         minify: true
     });
     return bundle.outputs[0]!.text();
+}
+
+function isNavigation(step: Navigation | NetworkChange): step is Navigation {
+    return step.kind == "reload" || step.kind == "back" || step.kind == "open";
 }
 
 /** Resolves once the page has moved and finished loading, or null if it does not move in time. */
