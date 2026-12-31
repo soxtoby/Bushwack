@@ -18,7 +18,9 @@ let leaving = false;
 let dirty = true;
 let lastSnapshot = "";
 let wasAnimating = false;
+let scriptsRan = false;
 window.bushwack = { read, prepare, mark, leave };
+addEventListener("DOMContentLoaded", () => scriptsRan = true, true);
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
@@ -129,6 +131,10 @@ function prepare(action: Action) {
     // An action can be the first thing to reach a new document, so its screen is recorded before the action changes it.
     watchChanges();
     sample();
+    // A server-rendered button is on screen before the scripts that make it work.
+    if (!scriptsRan)
+        return null;
+
     let elements = query(action.target).filter(isVisible);
     if (elements.length > 1)
         throw new Error("Ambiguous locator " + JSON.stringify(action.target));

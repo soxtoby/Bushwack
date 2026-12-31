@@ -194,6 +194,18 @@ describe("run", () => {
         await sut.run([click(button("Swap")), click(button("Next")), expectVisible(text("Went next"))]);
     });
 
+    test("clicks a button once the page's scripts have run", async () => {
+        let sut = browser({ driver, url: url + "scripted" });
+
+        await sut.run([click(button("Go")), expectVisible(text("Went"))]);
+    });
+
+    test("clicks a button while an image is still loading", async () => {
+        let sut = browser({ driver, url: url + "picture" });
+
+        await sut.run([click(button("Go")), expectVisible(text("Went before the picture"))]);
+    });
+
     test("fills a field once it becomes editable", async () => {
         let sut = browser({ driver, url: url + "motion", rules: [] });
 
@@ -461,6 +473,24 @@ async function serve(request: Request) {
         polls++;
         return new Response();
     }
+
+    if (path == "/handlers.js") {
+        await Bun.sleep(150);
+        return new Response("document.querySelector('button').onclick = () => document.querySelector('p').textContent='Went'", { headers: { "content-type": "text/javascript" } });
+    }
+
+    if (path == "/scripted")
+        return new Response('<button>Go</button><p></p><script type="module" src="/handlers.js"></script>', { headers: { "content-type": "text/html" } });
+
+    if (path == "/picture.svg") {
+        await Bun.sleep(1000);
+        return new Response("<svg xmlns='http://www.w3.org/2000/svg'/>", { headers: { "content-type": "image/svg+xml" } });
+    }
+
+    if (path == "/picture")
+        return new Response(`
+            <button onclick="document.querySelector('p').textContent=document.readyState == 'complete' ? 'Went after the picture' : 'Went before the picture'">Go</button>
+            <p></p><img src="/picture.svg">`, { headers: { "content-type": "text/html" } });
 
     if (path == "/polling")
         return new Response("<p></p><script>setInterval(() => fetch('/poll').then(() => document.querySelector('p').textContent='Polled'), 60)</script>", { headers: { "content-type": "text/html" } });
