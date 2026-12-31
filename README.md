@@ -1,4 +1,4 @@
-# <img src="assets/bushwack-b.svg" width="40" height="40" align="middle" alt=""> Bushwack
+# <img src="assets/bushwack-b.svg" width="40" height="40" align="top" alt=""> Bushwack
 
 Bushwack finds UI bugs you didn't think to write a test for. You write rules that your app must always follow. Bushwack then uses your app in a real browser and tells you when a rule is broken. Bushwack can follow steps you script, try inputs it generates, or explore the app by itself.
 
