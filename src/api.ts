@@ -34,7 +34,7 @@ export type Action =
     | { kind: "press"; target: Locator; value: string; modifiers?: Modifier[] }
     | { kind: "fill" | "select"; target: Locator; value: string }
     | { kind: "choose"; target: Locator; files: FileSource[] }
-    | { kind: "drag"; target: Locator; to: Locator | Offset };
+    | { kind: "drag"; target: Locator; to: Locator | Offset; modifiers?: Modifier[] };
 
 export type Modifier = "Control" | "Alt" | "Shift" | "Meta";
 
@@ -85,10 +85,10 @@ export let hover = (target: Locator): Action => ({ kind: "hover", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
-/** Holds keys down during a click of any kind or a key press. */
+/** Holds keys down during a click of any kind, a key press or a drag. */
 export let holding = (modifiers: Modifier | readonly Modifier[], action: Action): Action => {
-    if (action.kind != "click" && action.kind != "doubleClick" && action.kind != "rightClick" && action.kind != "press")
-        throw new TypeError("Expected a click or a key press to hold keys during, not " + JSON.stringify(action.kind));
+    if (action.kind != "click" && action.kind != "doubleClick" && action.kind != "rightClick" && action.kind != "press" && action.kind != "drag")
+        throw new TypeError("Expected a click, a key press or a drag to hold keys during, not " + JSON.stringify(action.kind));
 
     let held = [...action.modifiers ?? [], ...[modifiers].flat() as Modifier[]];
     let unknown = held.find(modifier => !modifierKeys.includes(modifier));

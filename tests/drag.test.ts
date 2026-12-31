@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { browser, button, click, drag, type Exploration, expectVisible, noPageErrors, nth, always, role, rule, settled, testId, text } from "bushwack";
+import { after, browser, button, click, drag, eventually, type Exploration, expectVisible, holding, noPageErrors, visible, nth, always, role, rule, settled, testId, text } from "bushwack";
 import { webview } from "bushwack/bun";
 import { capture } from "./capture.js";
 
@@ -32,6 +32,39 @@ describe("drag", () => {
         let sut = browser({ driver, url: server.url.href + "board" });
 
         await sut.run([drag(text("Buy limes"), text("Notes")), expectVisible(text("Finished dragging")), expectVisible(text("Nothing done"))]);
+    });
+
+    test("holds keys down from before the press until after the drop, with the browser's own dragging", async () => {
+        let sut = browser({ driver, url: server.url.href + "copying" });
+
+        let result = await sut.run([
+            holding("Control", drag(text("Limes"), text("Basket"))), expectVisible(text("Keys down: Control. Events: Control+pointerdown Control+dragstart Control+dragenter Control+dragover Control+drop. Keys up: Control.")), expectVisible(text("Copied")),
+            drag(text("Limes"), text("Basket")), expectVisible(text("Keys down: . Events: pointerdown dragstart dragenter dragover drop. Keys up: .")), expectVisible(text("Moved"))
+        ]);
+
+        expect(result.runs[0]!.frames.map(frame => frame.label)).toContain("Ctrl-drag Limes to Basket");
+    });
+
+    for (let [label, screen] of [["mouse", driver], ["touch", phone]] as const) {
+        test("holds keys down while a script follows the pointer by " + label, async () => {
+            let sut = browser({ driver: screen, url: server.url.href + "copying" });
+
+            await sut.run([
+                holding(["Shift", "Control"], drag(text("Grip"), { x: 0, y: 60 })),
+                expectVisible(text("Keys down: Control Shift. Events: Control+Shift+pointerdown Control+Shift+pointermove Control+Shift+pointerup. Keys up: Shift Control."))
+            ]);
+        });
+    }
+
+    test("is a different action to a rule with keys held", async () => {
+        let dropped = eventually(visible(text("Copied"))).within(1000);
+        let sut = browser({ driver, url: server.url.href + "copying", rules: [
+            rule("Moves", after(drag(text("Limes"), text("Basket")), dropped)), rule("Copies", after(holding("Control", drag(text("Limes"), text("Basket"))), dropped))
+        ] });
+
+        let result = await sut.run([holding("Control", drag(text("Limes"), text("Basket")))]);
+
+        expect(result.runs[0]!.hits).toEqual({ Moves: 0, Copies: 1 });
     });
 
     test("sets a slider", async () => {
@@ -132,7 +165,7 @@ describe("exploration", () => {
 });
 
 function serve(request: Request) {
-    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage() };
+    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage(), "/copying": copyingPage() };
     return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">' + pages[new URL(request.url).pathname], {
         headers: { "content-type": "text/html" }
     });
@@ -202,6 +235,38 @@ function boardPage() {
             };
             accept(document.querySelector("#done"), " is done");
             accept(document.querySelector("#bin"), " is gone");
+        </script>`;
+}
+
+/** Copies while Control is held, and lists the keys that each kind of event came with. */
+function copyingPage() {
+    return `
+        <style>div { width: 200px; height: 60px } #grip { touch-action: none }</style>
+        <div id="grip">Grip</div><div id="card" draggable="true">Limes</div><div id="basket">Basket</div><p></p><output></output>
+        <script>
+            let down, up, events;
+            let reset = () => { down = []; up = []; events = new Set(); };
+            let show = () => document.querySelector("p").textContent = "Keys down: " + down.join(" ") + ". Events: " + [...events].join(" ") + ". Keys up: " + up.join(" ") + ".";
+            let note = event => {
+                if (event.type == "pointerdown" && !event.ctrlKey)
+                    reset();
+                events.add([event.ctrlKey && "Control", event.shiftKey && "Shift", event.type].filter(Boolean).join("+"));
+            };
+            reset();
+            onkeydown = event => {
+                if (!down.length || up.length)
+                    reset();
+                down.push(event.key);
+            };
+            onkeyup = event => { up.push(event.key); show(); };
+            onpointerdown = note;
+            grip.addEventListener("pointerdown", event => grip.setPointerCapture(event.pointerId));
+            grip.onpointermove = event => event.buttons && note(event);
+            grip.onpointerup = note;
+            card.ondragstart = event => { event.dataTransfer.setData("text/plain", "Limes"); event.dataTransfer.effectAllowed = "copyMove"; note(event); };
+            basket.ondragenter = note;
+            basket.ondragover = event => { event.preventDefault(); event.dataTransfer.dropEffect = event.ctrlKey ? "copy" : "move"; note(event); };
+            basket.ondrop = event => { note(event); document.querySelector("output").textContent = event.ctrlKey ? "Copied" : "Moved"; show(); };
         </script>`;
 }
 

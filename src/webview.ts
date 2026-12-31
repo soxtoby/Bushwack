@@ -568,7 +568,7 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
     else if (action.kind == "hover")
         await hover(view, target);
     else if (action.kind == "drag")
-        await drag(view, target, target.end!, { touch, native: target.native });
+        await holdKeys(view, action.modifiers, modifiers => drag(view, target, target.end!, { touch, native: target.native, modifiers }));
     else if (action.kind == "press")
         await pressKey(view, action.value, action.modifiers);
     else if (action.kind == "fill") {

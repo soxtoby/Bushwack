@@ -37,37 +37,44 @@ export async function untilTapsAreSeparate() {
 }
 
 /** Only the browser's own mouse makes `:hover` styles apply. It stays there until something else moves it. */
-export async function hover(view: WebView, { x, y }: Point) {
-    await view.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+export async function hover(view: WebView, { x, y }: Point, modifiers: Modifier[] = []) {
+    await view.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers: toBits(modifiers) });
 }
 
-export async function drag(view: WebView, start: Point, end: Point, options: { touch: boolean; native: boolean }) {
+interface DragOptions {
+    touch: boolean;
+    native: boolean;
+    modifiers: Modifier[];
+}
+
+export async function drag(view: WebView, start: Point, end: Point, options: DragOptions) {
     if (options.touch)
-        await dragByTouch(view, start, end);
+        await dragByTouch(view, start, end, options);
     else
-        await dragByMouse(view, start, end, options.native);
+        await dragByMouse(view, start, end, options);
 }
 
-async function dragByTouch(view: WebView, start: Point, end: Point) {
-    await touchTo(view, "touchStart", start);
+async function dragByTouch(view: WebView, start: Point, end: Point, { modifiers }: DragOptions) {
+    await touchTo(view, "touchStart", start, modifiers);
     for (let point of pathBetween(start, end)) {
-        await touchTo(view, "touchMove", point);
+        await touchTo(view, "touchMove", point, modifiers);
         await nextFrame(view);
     }
-    await touchTo(view, "touchEnd");
+    await touchTo(view, "touchEnd", undefined, modifiers);
 }
 
 /** Once Chrome starts dragging something with `draggable`, the mouse no longer moves and drag events have to take over. */
-async function dragByMouse(view: WebView, start: Point, end: Point, native: boolean) {
+async function dragByMouse(view: WebView, start: Point, end: Point, { native, modifiers: held }: DragOptions) {
+    let modifiers = toBits(held);
     let data: unknown;
     let onIntercepted = (event: Event) => data = (event as MessageEvent).data.data;
-    let mouseTo = (type: string, point: Point, buttons: number) => view.cdp("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1 });
-    let dragTo = (type: string, point: Point) => view.cdp("Input.dispatchDragEvent", { type, ...point, data });
+    let mouseTo = (type: string, point: Point, buttons: number) => view.cdp("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1, modifiers });
+    let dragTo = (type: string, point: Point) => view.cdp("Input.dispatchDragEvent", { type, ...point, data, modifiers });
 
     view.addEventListener("Input.dragIntercepted", onIntercepted);
     await view.cdp("Input.setInterceptDrags", { enabled: true });
     try {
-        await mouseTo("mouseMoved", start, 0);
+        await hover(view, start, held);
         await mouseTo("mousePressed", start, 1);
         let entered = false;
         for (let [index, point] of pathBetween(start, end).entries()) {

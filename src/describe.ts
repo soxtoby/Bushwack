@@ -22,19 +22,19 @@ export function describe(step: Step): string {
 function describeAction(action: Action) {
     let target = describeLocator(action.target);
     switch (action.kind) {
-        case "click": return describeClick("click", action.modifiers) + " " + target;
-        case "doubleClick": return describeClick("double-click", action.modifiers) + " " + target;
-        case "rightClick": return describeClick("right-click", action.modifiers) + " " + target;
+        case "click": return describeUse("click", action.modifiers) + " " + target;
+        case "doubleClick": return describeUse("double-click", action.modifiers) + " " + target;
+        case "rightClick": return describeUse("right-click", action.modifiers) + " " + target;
         case "hover": return "Hover over " + target;
         case "press": return withDetail("Press " + target, [...describeKeys(action.modifiers), action.value].join("+"));
         case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
-        case "drag": return "Drag " + target + " " + describePlace(action.to);
+        case "drag": return describeUse("drag", action.modifiers) + " " + target + " " + describePlace(action.to);
         default: return withDetail(capitalize(action.kind) + " " + target, action.value);
     }
 }
 
-function describeClick(click: string, modifiers: Modifier[] | undefined) {
-    return modifiers?.length ? describeKeys(modifiers).join("+") + "-" + click : capitalize(click);
+function describeUse(use: string, modifiers: Modifier[] | undefined) {
+    return modifiers?.length ? describeKeys(modifiers).join("+") + "-" + use : capitalize(use);
 }
 
 function describeKeys(modifiers: Modifier[] = []) {

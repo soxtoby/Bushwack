@@ -76,7 +76,7 @@ describe("hover", () => {
     });
 
     test("cannot have keys held during it", () => {
-        expect(() => holding("Control", hover(limes))).toThrow("Expected a click or a key press");
+        expect(() => holding("Control", hover(limes))).toThrow("Expected a click, a key press or a drag");
     });
 });
 

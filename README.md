@@ -143,7 +143,7 @@ Open shadow roots are treated as part of the page. Everything here finds what is
 | `hover(target)` | Moves the mouse over the target and [leaves it there](#hover-to-show-more). Fails on a touch screen |
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
-| `holding("Control", click(target))` | [Holds keys down](#hold-keys-down) during a click of any kind or a key press |
+| `holding("Control", click(target))` | [Holds keys down](#hold-keys-down) during a click of any kind, a key press or a drag |
 | `select(target, value)` | Chooses an option by its value |
 | `drag(target, otherTarget)` | Drags to the middle of another element |
 | `drag(target, { x: 0, y: 80 })` | Drags by a distance in pixels, stopping at the edge of the screen |
@@ -177,14 +177,15 @@ The mouse stays there until a later step moves it, as clicks, drags and other ho
 
 ### Hold keys down
 
-Wrap a click or a key press in `holding` to select several things or use a shortcut:
+Wrap a click, a key press or a drag in `holding` to select several things, use a shortcut or copy instead of move:
 
 ```ts
 await ui.run([
     click(text("Limes")),
     holding("Shift", click(text("Mint"))),
     holding("Control", press(field("Note"), "Enter")),
-    holding(["Control", "Shift"], press(field("Note"), "z"))
+    holding(["Control", "Shift"], press(field("Note"), "z")),
+    holding("Control", drag(text("Limes"), testId("basket")))
 ]);
 ```
 

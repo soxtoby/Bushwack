@@ -137,7 +137,7 @@ describe("holding", () => {
     });
 
     test("rejects actions and keys that it cannot hold", () => {
-        expect(() => holding("Control", fill(note, "Limes"))).toThrow("Expected a click or a key press");
+        expect(() => holding("Control", fill(note, "Limes"))).toThrow("Expected a click, a key press or a drag");
         expect(() => holding("Ctrl" as "Control", click(archive))).toThrow("Expected keys to hold to be Control, Alt, Shift, Meta");
     });
 });
