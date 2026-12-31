@@ -31,7 +31,8 @@ describe("chooseFile", () => {
     }
 
     test("reads a file from disk", async () => {
-        await sut.run([chooseFile(field("Notes"), "bunfig.toml"), expectVisible(text(/^Got bunfig.toml/.source.slice(1) + " (): " + (await readFile("bunfig.toml", "utf8")).replace(/\s+/g, " ").trim()))]);
+        // Every platform agrees on the type of a JSON file, unlike less common types.
+        await sut.run([chooseFile(field("Notes"), "tsconfig.json"), expectVisible(text("Got tsconfig.json (application/json): " + (await readFile("tsconfig.json", "utf8")).replace(/\s+/g, " ").trim()))]);
     });
 
     test("keeps the bytes of binary contents", async () => {
