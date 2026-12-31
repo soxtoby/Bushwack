@@ -32,9 +32,17 @@ export interface Trigger {
     newDocument?: boolean;
 }
 
+/** Scripts are source code, ready to evaluate. */
+export interface Setup {
+    /** Runs in every document before the app's own scripts. */
+    beforeLoad?: string;
+    /** Runs to completion on a blank page that shares the app's storage, before the app opens. */
+    seed?: string;
+}
+
 export interface Session {
-    /** Opens a page that can request things from its own origin and `allowedOrigins`, with nothing stored for any of them. */
-    open(url: string, watch: Watch, allowedOrigins: readonly string[]): Promise<void>;
+    /** Opens a page that can request things from its own origin and `allowedOrigins`. Nothing is stored for any of them, besides what the setup stores. */
+    open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: Setup): Promise<void>;
     read(discover: boolean): Promise<Reading>;
     /** Resolves to null if the target cannot be acted on, or no page is reached, within `waitMs`. An address to open is always absolute. */
     perform(action: Action | Navigation, waitMs: number): Promise<Trigger | null>;

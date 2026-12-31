@@ -6,6 +6,7 @@ import type { Control, Observation, Watch } from "./driver.js";
 declare global {
     interface Window {
         bushwackWatch: Watch;
+        bushwackSetupError?: string;
         bushwackObserve(value: string): void;
         bushwack: { read: typeof read; prepare: typeof prepare; mark: typeof mark; leave: typeof leave };
     }
@@ -25,6 +26,9 @@ addEventListener("DOMContentLoaded", () => scriptsRan = true, true);
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
 function read(discover: boolean) {
+    if (window.bushwackSetupError)
+        throw new Error("The beforeLoad script failed: " + window.bushwackSetupError);
+
     // Chrome can run the injected script before the new document has a body.
     if (!document.body)
         return null;

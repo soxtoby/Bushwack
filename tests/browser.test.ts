@@ -288,9 +288,9 @@ describe("run", () => {
         let second = await webview().connect();
         let watch = { conditions: [], locators: [] };
         try {
-            await first.open(url + "storage?first", watch, []);
+            await first.open(url + "storage?first", watch, [], {});
             await first.perform(click(button("Store")), 3000);
-            await second.open(url + "storage?second", watch, []);
+            await second.open(url + "storage?second", watch, [], {});
             await second.perform(click(button("Check")), 3000);
             expect((await second.read(false)).observations.at(-1)?.text).toContain("empty / empty");
 

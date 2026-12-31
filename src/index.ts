@@ -4,12 +4,13 @@ import type { Action, Expectation, Locator, Navigation, Page, PageExpectation, R
 import type { Control, Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options } from "./explore.js";
 import { Monitor, Violation } from "./monitor.js";
+import { callInPage, limitInPage, toSource, type PageScript } from "./page.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
 import { chooseSteps, isFixed, type Scenario } from "./scenario.js";
 
 export * from "./api.js";
 export type * from "./driver.js";
-export type { Exploration, Options, Scenario };
+export type { Exploration, Options, PageScript, Scenario };
 export { Failure, htmlReport, regression, type Report, type Result, type Trace } from "./report.js";
 
 export interface Config {
@@ -17,6 +18,10 @@ export interface Config {
     url: string;
     reset?: (steps: readonly Step[]) => void | Promise<void>;
     resolve?: (action: Action) => Action | Promise<Action>;
+    /** Runs in every document before the app's own scripts, including after a reload. Nothing waits for it if it is async. */
+    beforeLoad?: PageScript;
+    /** Runs once in each run, before the app opens, on a blank page that shares the app's storage. The app opens once it finishes. */
+    seed?: PageScript;
     rules?: readonly Rule[];
     /** Origins the app may request things from, besides its own. */
     allowedOrigins?: readonly string[];
@@ -215,7 +220,10 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     async function open() {
         startFrame();
-        await session.open(config.url, monitor.watch, config.allowedOrigins ?? []);
+        await session.open(config.url, monitor.watch, config.allowedOrigins ?? [], {
+            beforeLoad: config.beforeLoad && toSource(config.beforeLoad),
+            seed: config.seed && limitInPage(toSource(config.seed), timeoutMs, 'Promise.reject(new Error("It did not finish"))')
+        });
         await read();
         await takeScreenshot();
     }
@@ -274,7 +282,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let explanation = "";
         await waitUntil(
             async () => {
-                let verdict = await checkInPage(step, Math.max(1, deadlineMs - Date.now()));
+                let verdict = await checkInPage(callInPage(step.check, step.argument), Math.max(1, deadlineMs - Date.now()));
                 let holds = verdict == true;
                 changed ||= !holds;
                 explanation = typeof verdict == "object" && verdict ? ": " + verdict.failure : "";
@@ -288,14 +296,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await takeScreenshot();
     }
 
-    /** The page enforces the time limit because nothing else can use the browser until the check finishes. */
-    async function checkInPage({ check, argument }: PageExpectation, limitMs: number): Promise<Verdict> {
-        let script = `Promise.race([
-            (async () => ${callInPage(check, argument)})(),
-            new Promise(resolve => setTimeout(resolve, ${limitMs}, { failure: "The check did not finish" }))
-        ])`;
+    async function checkInPage(script: string, limitMs: number): Promise<Verdict> {
         try {
-            return await session.evaluate(script) as Verdict;
+            return await session.evaluate(limitInPage(script, limitMs, '{ failure: "The check did not finish" }')) as Verdict;
         } catch (error) {
             return { failure: error instanceof Error ? error.message : String(error) };
         }
@@ -458,10 +461,6 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         // Navigating away discards the document along with its animation frames.
         return session.evaluate("new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))").catch(() => delay(5));
     }
-}
-
-function callInPage(callback: string, argument: unknown) {
-    return "(" + callback + ")(" + JSON.stringify(argument) + ")";
 }
 
 function isChanging(reading: Reading) {

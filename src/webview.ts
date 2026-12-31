@@ -1,7 +1,7 @@
 import { WebView } from "bun";
 import { join } from "node:path";
 import type { Action, Diagnostic, Navigation } from "./api.js";
-import type { Control, Observation, Session, Trigger, Watch } from "./driver.js";
+import type { Control, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -21,7 +21,7 @@ export interface ScreenOptions {
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
 export interface Tab extends Omit<Session, "open"> {
     /** Every open sets the screen, so a tab does not keep the one its last session had. */
-    open(url: string, watch: Watch, allowedOrigins: readonly string[], screen: ScreenOptions): Promise<void>;
+    open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: Setup, screen: ScreenOptions): Promise<void>;
     /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
     leave(): void;
 }
@@ -34,8 +34,7 @@ export function createTab(args: readonly string[]): Tab {
     let requestUrls = new Map<string, string>();
     let view: WebView | undefined;
     let left: Promise<boolean> | undefined;
-    let watchScriptId: string | undefined;
-    let watchSource: string | undefined;
+    let documentScripts = new Map<"watch" | "beforeLoad", { source: string; identifier: string }>();
     let blockedKey: string | undefined;
     let currentScreen: ScreenOptions | undefined;
     let pageOrigin = "";
@@ -43,7 +42,7 @@ export function createTab(args: readonly string[]): Tab {
     let arrivals = { newDocument: 0, sameDocument: 0 };
 
     return {
-        async open(url, watch, allowedOrigins, screen) {
+        async open(url, watch, allowedOrigins, setup, screen) {
             if (view && !await left) {
                 view.close();
                 view = undefined;
@@ -66,10 +65,15 @@ export function createTab(args: readonly string[]): Tab {
                 });
                 blockedKey = nextBlockedKey;
             }
-            await replaceWatch(view, watch);
             await replaceScreen(view, screen);
 
             dirtyOrigins.add(pageOrigin);
+            if (setup.seed) {
+                await seedStorage(view, pageOrigin, setup.seed);
+                diagnostics = [];
+            }
+            await replaceDocumentScript(view, "watch", "window.bushwackWatch=" + JSON.stringify(watch));
+            await replaceDocumentScript(view, "beforeLoad", setup.beforeLoad && reportFailure(setup.beforeLoad));
             let { errorText } = await view.cdp<{ errorText?: string }>("Page.navigate", { url });
             if (errorText)
                 throw new Error("Could not open " + url + ": " + errorText);
@@ -115,8 +119,7 @@ export function createTab(args: readonly string[]): Tab {
             }
         });
         watchEvents(newView);
-        watchScriptId = undefined;
-        watchSource = undefined;
+        documentScripts.clear();
         blockedKey = undefined;
         currentScreen = undefined;
 
@@ -186,17 +189,19 @@ export function createTab(args: readonly string[]): Tab {
         });
     }
 
-    async function replaceWatch(currentView: WebView, watch: Watch) {
-        let source = "window.bushwackWatch=" + JSON.stringify(watch);
-        if (source == watchSource)
+    async function replaceDocumentScript(currentView: WebView, purpose: "watch" | "beforeLoad", source: string | undefined) {
+        let current = documentScripts.get(purpose);
+        if (source == current?.source)
             return;
 
-        if (watchScriptId)
-            await currentView.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: watchScriptId });
+        if (current)
+            await currentView.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: current.identifier });
 
-        let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", { source });
-        watchScriptId = identifier;
-        watchSource = source;
+        documentScripts.delete(purpose);
+        if (source) {
+            let { identifier } = await currentView.cdp<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", { source });
+            documentScripts.set(purpose, { source, identifier });
+        }
     }
 
     /** The size of a WebView includes Chrome's window, which takes a different amount on each platform, so the page's size is set separately. */
@@ -229,6 +234,42 @@ export function chromeBackend(args: readonly string[]): WebView.Backend {
             ...disabledFeatures.length ? [disableFeatures + disabledFeatures.join(",")] : []
         ]
     };
+}
+
+/** Runs the script on a blank page at the app's origin, without the app's server knowing. */
+async function seedStorage(view: WebView, origin: string, script: string) {
+    let url = origin + "/bushwack-seed";
+    let respond = (event: Event) => view.cdp("Fetch.fulfillRequest", {
+        requestId: (event as MessageEvent).data.requestId,
+        responseCode: 200,
+        responseHeaders: [{ name: "content-type", value: "text/html" }],
+        body: btoa('<!doctype html><link rel="icon" href="data:,">')
+    });
+    view.addEventListener("Fetch.requestPaused", respond);
+    try {
+        await view.cdp("Fetch.enable", { patterns: [{ urlPattern: url }] });
+        // Bun allows no other CDP call until one finishes, so the page is opened without one.
+        await view.navigate(url);
+        await view.evaluate(script);
+    } catch (error) {
+        throw new Error("Could not seed the page: " + (error instanceof Error ? error.message : error));
+    } finally {
+        view.removeEventListener("Fetch.requestPaused", respond);
+        await view.cdp("Fetch.disable");
+    }
+    // Going back from the app must not lead here.
+    await view.cdp("Page.resetNavigationHistory");
+}
+
+/** Chrome only logs an error in a script like this, so the instrumentation passes it on to fail the run. */
+function reportFailure(script: string) {
+    return `if (location.href != "about:blank") {
+        try {
+            ${script};
+        } catch (error) {
+            window.bushwackSetupError = String(error);
+        }
+    }`;
 }
 
 /** Clears what the server and page scripts can store. `leavePage` clears what belongs to the tab. */

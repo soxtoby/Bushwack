@@ -8,7 +8,7 @@ try {
             let { method, args } = JSON.parse(line);
             let value;
             switch (method) {
-                case "open": value = await tab.open(args[0], args[1], args[2], args[3]); break;
+                case "open": value = await tab.open(args[0], args[1], args[2], args[3], args[4]); break;
                 case "read": value = await tab.read(args[0]); break;
                 case "perform": value = await tab.perform(args[0], args[1]); break;
                 case "evaluate": value = await tab.evaluate(args[0]); break;

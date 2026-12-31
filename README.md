@@ -353,6 +353,26 @@ The scenario fills in `"current code"` and the browser gets the real one. Replay
 
 Don't run tests that share server data at the same time.
 
+### Prepare the page
+
+Use `seed` to store what the app should find when it opens, and `beforeLoad` to change the browser it runs in:
+
+```ts
+let ui = browser({
+    driver: webview(),
+    url: "http://127.0.0.1:3000",
+    seed: { run: cart => localStorage.cart = JSON.stringify(cart), argument: ["Tea", "Milk"] },
+    beforeLoad: () => { navigator.share = async () => {}; }
+});
+```
+
+| Option | Runs | Waits if async |
+| --- | --- | --- |
+| `seed` | Once in each run, on a blank page that shares your app's cookies and storage | Yes, so it can fill IndexedDB |
+| `beforeLoad` | In every document before your app's own scripts, including after a reload and in frames | No |
+
+Both run in the browser, so they can't use variables from your test. Pass a function, or `{ run, argument }` to give it a value that JSON can hold. The run fails if either throws.
+
 ### Allow other origins
 
 A page under test can only fetch from its own origin, so tests don't depend on other services or send them test data. If your app needs fonts, an API or a sign-in page from somewhere else, list the origins:

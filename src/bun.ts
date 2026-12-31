@@ -49,7 +49,7 @@ export function webview({ args = [], screen = { width: 1280, height: 900 } }: We
             let tab = takeIdleTab(JSON.stringify(args)) ?? await createTab(args);
             return {
                 ...tab,
-                open: (url, watch, allowedOrigins) => tab.open(url, watch, allowedOrigins, screen),
+                open: (url, watch, allowedOrigins, setup) => tab.open(url, watch, allowedOrigins, setup, screen),
                 async close() {
                     tab.leave();
                     if (!tab.stopped)
