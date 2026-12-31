@@ -1,6 +1,7 @@
 import type { Action, Condition, Locator, Offset } from "./api.js";
 import { controls, noteFileButton } from "./controls.js";
 import type { Observation, Watch } from "./driver.js";
+import { gestures } from "./gestures.js";
 import { centerOf, handles } from "./handles.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 
@@ -43,8 +44,13 @@ function read(discover: boolean, chooserAccept: string | null) {
     let animating = finiteAnimations().length > 0;
     sample(afterAction, animating);
     afterAction = false;
-    let { drags } = window.bushwackWatch;
-    return { controls: discover ? controls() : [], handles: discover && drags ? handles(drags) : [], animating, loading: document.readyState != "complete" };
+    return { ...discover ? discoverUses() : { controls: [] }, animating, loading: document.readyState != "complete" };
+}
+
+function discoverUses() {
+    let { drags, gestures: wanted } = window.bushwackWatch;
+    let found = controls();
+    return { controls: found, handles: drags && handles(drags), gestures: wanted && gestures(wanted, found) };
 }
 
 /** Notes where a navigation starts or arrives. The next read records the screen even if it looks the same. */

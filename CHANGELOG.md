@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.
+- `rightClicks` option for `explore` to also right-click things, either those you give it or the ones it finds.
+
 ## v0.1.2
 
 ### Added

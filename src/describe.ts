@@ -23,6 +23,7 @@ function describeAction(action: Action) {
     let target = describeLocator(action.target);
     switch (action.kind) {
         case "click": return "Click " + target;
+        case "rightClick": return "Right-click " + target;
         case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
         case "drag": return "Drag " + target + " " + describePlace(action.to);
         default: return withDetail(action.kind[0]!.toUpperCase() + action.kind.slice(1) + " " + target, action.value);

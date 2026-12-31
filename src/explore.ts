@@ -1,10 +1,11 @@
 import * as fc from "fast-check";
 import {
-    chooseFile, click, drag, fill, online, reload, respond, select, toFileSource,
+    chooseFile, click, drag, fill, online, reload, respond, rightClick, select, toFileSource,
     type Action, type Download, type DragPath, type FileSource, type Locator, type Navigation, type NetworkChange, type Step
 } from "./api.js";
-import type { Control, Handle } from "./driver.js";
+import type { Control, Gesture, Handle } from "./driver.js";
 import { isAccepted, latestDownload } from "./files.js";
+import type { Discovery } from "./monitor.js";
 import type { Scenario } from "./scenario.js";
 
 export interface Options {
@@ -34,6 +35,8 @@ export interface Exploration extends Options {
     downloads?: boolean;
     /** Drags things as well as clicking them. Give paths to say what can go where, or `true` to work it out from the page. */
     drags?: boolean | DragPath | readonly DragPath[];
+    /** Right-clicks things as well as clicking them, except on touch screens. Say what to right-click, or `true` for every control and every item of a list, tree or table. */
+    rightClicks?: boolean | Locator | readonly Locator[];
     /** Turns these on and off now and then, in place of about one step in ten. */
     network?: readonly Exclude<NetworkChange, { kind: "online" }>[];
 }
@@ -42,6 +45,7 @@ export interface Screen {
     url: string;
     controls: Control[];
     handles: Handle[];
+    gestures: Gesture[];
     /** What the page has downloaded so far in the walk. */
     downloads: readonly Download[];
     /** The steps taken so far in the run. */
@@ -54,6 +58,8 @@ export function explorer(options: Exploration) {
     let targetedChoices = fileChoices.flatMap(({ target, files }) => target ? [{ target, files }] : []);
     let sharedFiles = fileChoices.flatMap(({ target, files }) => target ? [] : files);
     let drags = !options.drags || options.drags == true ? options.drags || undefined : [options.drags].flat() as DragPath[];
+    let rightClicks = toGesturePlaces(options.rightClicks);
+    let discovery: Discovery = { drags, gestures: { ...rightClicks && { rightClick: rightClicks } } };
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
 
@@ -71,10 +77,10 @@ export function explorer(options: Exploration) {
     type Input = typeof choice extends fc.Arbitrary<infer T> ? T : never;
     let tried = new Set<string>();
     return {
-        drags,
+        discovery,
         locators: [...exclude, ...inputs.map(([locator]) => locator), ...targetedChoices.map(({ target }) => target)],
         walks: fc.array(choice, { minLength: steps, maxLength: steps }),
-        choose({ url, controls, handles, downloads: downloaded, steps: taken }: Screen, input: Input): Action | Navigation | NetworkChange | undefined {
+        choose({ url, controls, handles, gestures, downloads: downloaded, steps: taken }: Screen, input: Input): Action | Navigation | NetworkChange | undefined {
             if (input.reload)
                 return reload();
             if (input.network != null)
@@ -91,7 +97,8 @@ export function explorer(options: Exploration) {
                     ? { key: "choose for", target: control.target, act: () => chooseFile(control.target, control.files[input.file! % control.files.length]!) }
                     : { key: "use", target: control.target, act: () => use(control, input) }),
                 ...handles.filter(handle => !isExcluded(handle)).map(handle =>
-                    ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) }))
+                    ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) })),
+                ...gestures.filter(gesture => !isExcluded(gesture)).map(({ kind, target }) => ({ key: kind, target, act: () => rightClick(target) }))
             ].map(option => ({ ...option, key: screen + option.key + JSON.stringify(option.target) }));
             if (!options.length)
                 return;
@@ -104,7 +111,7 @@ export function explorer(options: Exploration) {
         }
     };
 
-    function isExcluded({ matches }: Control | Handle) {
+    function isExcluded({ matches }: Control | Handle | Gesture) {
         return matches.some(index => index < exclude.length);
     }
 
@@ -137,6 +144,10 @@ export function explorer(options: Exploration) {
 
         return click(target);
     }
+}
+
+function toGesturePlaces(places: Exploration["rightClicks"]) {
+    return typeof places == "object" ? [places].flat() as Locator[] : places;
 }
 
 function toFileChoices(entries: NonNullable<Exploration["files"]>) {

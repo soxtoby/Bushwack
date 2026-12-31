@@ -29,6 +29,45 @@ export function createFinder() {
     }
 }
 
+/** Things that are not controls are often plain boxes with no name, so this also goes by the text inside one, and then by its position among similar ones. */
+export function createLocator() {
+    let locateNamed = createFinder();
+    let known = new Map<HTMLElement, Locator | undefined>();
+
+    return (element: HTMLElement) => {
+        if (!known.has(element))
+            known.set(element, locateNamed(element) ?? locateByContents(element) ?? locateByPosition(element));
+
+        return known.get(element);
+    };
+}
+
+function locateByContents(element: HTMLElement) {
+    return [...testIdOf(element), ...textsIn(element)].find(candidate => query(candidate).filter(isVisible).length == 1);
+}
+
+function locateByPosition(element: HTMLElement): Locator | undefined {
+    let role = getRole(element);
+    let candidates: Locator[] = [...testIdOf(element), ...role ? [{ by: "role", value: role } as const] : [], ...textsIn(element)];
+    return candidates.flatMap(candidate => {
+        let index = query(candidate).filter(isVisible).findIndex(match => match == element || candidate.by == "text" && element.contains(match));
+        return index < 0 ? [] : [{ ...candidate, nth: index }];
+    })[0];
+}
+
+function testIdOf(element: HTMLElement): Locator[] {
+    let value = element.dataset.testid;
+    return value ? [{ by: "testId", value }] : [];
+}
+
+/** Pressing text inside an element presses the element, unless the text belongs to something with a use of its own. */
+function textsIn(element: HTMLElement): Locator[] {
+    return [element, ...element.querySelectorAll<HTMLElement>("*")]
+        .filter(part => !part.childElementCount && part.textContent!.trim() && (part == element || !part.closest("button,a,input,select,textarea,label") || part.closest("button,a,label")!.contains(element)))
+        .slice(0, 5)
+        .map(part => ({ by: "text", value: part.textContent!.trim().replace(/\s+/g, " ") }));
+}
+
 function candidateLocators(element: HTMLElement, names: WeakMap<HTMLElement, string>): Locator[] {
     let input = textField(element);
     let role = getRole(element);

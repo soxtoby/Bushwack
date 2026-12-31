@@ -2,7 +2,7 @@ import { WebView } from "bun";
 import { join } from "node:path";
 import type { Action, Diagnostic, FileSource, Navigation, NetworkChange } from "./api.js";
 import { collectDownloads, type Downloads } from "./downloads.js";
-import type { Control, Handle, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
+import type { Observation, Reading, Session, Setup, Trigger, Watch } from "./driver.js";
 import { controlNetwork, type Network, type NetworkRules } from "./network.js";
 import { drag, press, type Point } from "./pointer.js";
 
@@ -103,13 +103,14 @@ export function createTab(args: readonly string[]): Tab {
             let nodeId = chooserNodeId;
             chooserNodeId = undefined;
             let chooserAccept = nodeId == null ? null : await readAccept(view!, nodeId);
-            let page = await view!.evaluate<{ controls: Control[]; handles: Handle[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${JSON.stringify(chooserAccept)})`);
+            let page = await view!.evaluate<PageReading | null>(`window.bushwack.read(${discover}, ${JSON.stringify(chooserAccept)})`);
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
                 downloads: downloads.take(),
                 controls: page?.controls ?? [],
-                handles: page?.handles ?? [],
+                handles: page?.handles,
+                gestures: page?.gestures,
                 animating: !!page?.animating,
                 pending: page == null || page.loading || pending.size > 0 || downloads.pending || view!.loading
             };
@@ -498,6 +499,10 @@ async function navigate(view: WebView, navigation: Navigation, waitMs: number, a
     return arrival && { timeMs: arrival.timeMs, matches: [], newDocument: true };
 }
 
+interface PageReading extends Pick<Reading, "controls" | "handles" | "gestures" | "animating"> {
+    loading: boolean;
+}
+
 interface PageMark {
     timeMs: number;
     url: string;
@@ -523,6 +528,10 @@ function isWithinDocument(currentUrl: string, nextUrl: string) {
 }
 
 async function perform(view: WebView, action: Action, waitMs: number, touch: boolean) {
+    if (touch && action.kind == "rightClick")
+        // Chrome only sends a page `contextmenu` for a real finger, so holding a simulated one would test nothing.
+        throw new Error("Cannot right-click on a touch screen");
+
     let deadlineMs = Date.now() + waitMs;
     let target: Trigger & Point & { end?: Point; native: boolean } | null = null;
     do {
@@ -545,6 +554,8 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
 
     if (action.kind == "click")
         await press(view, target, touch);
+    else if (action.kind == "rightClick")
+        await view.click(target.x, target.y, { button: "right" });
     else if (action.kind == "drag")
         await drag(view, target, target.end!, { touch, native: target.native });
     else if (action.kind == "press")

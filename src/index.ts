@@ -1,12 +1,12 @@
 import * as fc from "fast-check";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Download, DownloadExpectation, DragPath, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
+import type { Action, Download, DownloadExpectation, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
 import { describe } from "./describe.js";
-import type { Driver, Reading, Session } from "./driver.js";
+import type { Driver, Gesture, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type FileChoice, type Options, type Screen } from "./explore.js";
 import { createFiles, describeFileName, hasName } from "./files.js";
-import { Monitor, Violation } from "./monitor.js";
+import { Monitor, Violation, type Discovery } from "./monitor.js";
 import { callInPage, limitInPage, toSource, type PageScript } from "./page.js";
 import type { Respond } from "./respond.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
@@ -89,7 +89,7 @@ export function browser(config: Config) {
                 let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
                 let found = await findFailure(walks, options.concurrency ?? 1, ([walk, setup]) => {
                     let choices = walk.map(input => (screen: Screen) => plan.choose(screen, input));
-                    return attempt(setup, false, { locators: plan.locators, drags: plan.drags, choices });
+                    return attempt(setup, false, { locators: plan.locators, discovery: plan.discovery, choices });
                 });
                 if (found)
                     return minimize(found.failure, walks[found.index]![1].length, attempt);
@@ -136,7 +136,7 @@ function resolveAddress({ url: appUrl, allowedOrigins = [] }: Config, { url }: {
 interface Walk {
     /** What the choices need to recognize on the page. */
     locators: Locator[];
-    drags?: true | readonly DragPath[];
+    discovery?: Discovery;
     choices: Choose[];
 }
 
@@ -170,9 +170,9 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     return result;
 
-    async function attempt(steps: readonly Step[], shrinking = false, { locators, drags, choices }: Walk = { locators: [], choices: [] }) {
+    async function attempt(steps: readonly Step[], shrinking = false, { locators, discovery, choices }: Walk = { locators: [], choices: [] }) {
         let performed: Step[] = [];
-        let monitor = new Monitor(config.rules ?? [], steps, locators, performed, drags);
+        let monitor = new Monitor(config.rules ?? [], steps, locators, performed, discovery);
         let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
         await config.reset?.(steps);
         let session = await config.driver.connect();
@@ -391,11 +391,12 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let performed = false;
         do {
             action = await findAction(screen => {
-                available = screen.controls.length + screen.handles.length;
+                available = screen.controls.length + screen.handles.length + screen.gestures.length;
                 let untried = choose({
                     ...screen,
-                    controls: screen.controls.filter(control => !unusable.has("use " + JSON.stringify(control.target))),
-                    handles: screen.handles.filter(handle => !unusable.has("drag " + JSON.stringify(handle.target)))
+                    controls: screen.controls.filter(({ target }) => !unusable.has(useOf("use", target))),
+                    handles: screen.handles.filter(({ target }) => !unusable.has(useOf("drag", target))),
+                    gestures: screen.gestures.filter(({ kind, target }) => !unusable.has(useOf(kind, target)))
                 });
                 if (!untried)
                     unusable.clear();
@@ -410,7 +411,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 if (!performed) {
                     discardFrame();
                     if ("target" in action)
-                        unusable.add((action.kind == "drag" ? "drag " : "use ") + JSON.stringify(action.target));
+                        unusable.add(useOf(action.kind == "drag" || action.kind == "rightClick" ? action.kind : "use", action.target));
                 }
             }
         } while (action && !performed && (Date.now() < deadlineMs || attempts < available));
@@ -427,11 +428,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let action: Action | Navigation | NetworkChange | undefined;
         do {
             await settle();
-            let { controls, handles = [], diagnostics } = await read(true);
+            let { controls, handles = [], gestures = [], diagnostics } = await read(true);
             if (diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
 
-            action = choose({ controls, handles, url: monitor.latest!.url, downloads, steps: trace.steps });
+            action = choose({ controls, handles, gestures, url: monitor.latest!.url, downloads, steps: trace.steps });
             deadlineMs ??= Date.now() + timeoutMs;
         } while (!action && Date.now() < deadlineMs);
 
@@ -557,6 +558,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         // Navigating away discards the document along with its animation frames.
         return session.evaluate("new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))").catch(() => delay(5));
     }
+}
+
+/** The same element can be usable in one way and not in another. */
+function useOf(use: "use" | "drag" | Gesture["kind"], target: Locator) {
+    return use + " " + JSON.stringify(target);
 }
 
 function isChanging(reading: Reading) {

@@ -29,7 +29,7 @@ export let within = (scope: Locator, target: Locator): Locator => ({ ...target, 
 export let nth = (target: Locator, index: number): Locator => ({ ...target, nth: index });
 
 export type Action =
-    | { kind: "click"; target: Locator }
+    | { kind: "click" | "rightClick"; target: Locator }
     | { kind: "fill" | "press" | "select"; target: Locator; value: string }
     | { kind: "choose"; target: Locator; files: FileSource[] }
     | { kind: "drag"; target: Locator; to: Locator | Offset };
@@ -72,6 +72,8 @@ export type NetworkChange =
 export type Reply = { status?: number; headers?: Record<string, string>; json?: unknown; body?: string } | { failed: true };
 export type Step = Action | Navigation | NetworkChange | Expectation | PageExpectation | DownloadExpectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
+/** Clicks with the right mouse button, which opens a context menu. A touch screen has no equivalent, so there it fails. */
+export let rightClick = (target: Locator): Action => ({ kind: "rightClick", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });

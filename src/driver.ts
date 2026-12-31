@@ -31,11 +31,20 @@ export interface Area {
     bottom: number;
 }
 
+/** Something to do to an element that it may respond to in its own way, unlike a plain click. */
+export interface Gesture {
+    kind: "rightClick";
+    target: Locator;
+    matches: number[];
+}
+
 export interface Watch {
     conditions: Condition<unknown>[];
     locators: Locator[];
     /** What can be dragged and where to, or `true` to find out from the page. Handles are not looked for without this. */
     drags?: true | readonly DragPath[];
+    /** What each gesture can be used on, or `true` to find out from the page. Only the gestures given here are looked for. */
+    gestures?: Partial<Record<Gesture["kind"], true | readonly Locator[]>>;
 }
 
 export interface Reading {
@@ -48,6 +57,7 @@ export interface Reading {
     animating: boolean;
     controls: Control[];
     handles?: Handle[];
+    gestures?: Gesture[];
 }
 
 export interface Trigger {

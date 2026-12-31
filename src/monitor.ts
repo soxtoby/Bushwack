@@ -1,4 +1,4 @@
-import type { Action, Condition, Diagnostic, DragPath, Locator, Navigation, NetworkChange, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
+import type { Action, Condition, Diagnostic, Locator, Navigation, NetworkChange, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Trigger, Watch } from "./driver.js";
 
 export class Violation extends Error {
@@ -6,6 +6,9 @@ export class Violation extends Error {
         super(rule + " — " + detail);
     }
 }
+
+/** What exploration looks for on the page besides controls. */
+export type Discovery = Pick<Watch, "drags" | "gestures">;
 
 interface Obligation {
     rule: string;
@@ -16,7 +19,7 @@ interface Obligation {
 }
 
 export class Monitor {
-    watch: Watch = { conditions: [], locators: [] };
+    readonly watch: Watch;
     hits: Record<string, number> = Object.create(null);
     latest?: Observation;
     private pending: Obligation[] = [];
@@ -30,10 +33,9 @@ export class Monitor {
     private stepsBeforeLastAction = 0;
     private openedDocument = true;
 
-    constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[], drags?: true | readonly DragPath[]) {
+    constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[], discovery: Discovery = {}) {
         // Keep the caller's locator prefix indices intact because explore() indexes into them by position.
-        this.watch.locators = [...locators];
-        this.watch.drags = drags;
+        this.watch = { ...discovery, conditions: [], locators: [...locators] };
         let conditionKeys = new Map<string, number>();
         let locatorKeys = new Map(locators.map((locator, index) => [JSON.stringify(locator), index]));
         let registerCondition = (predicate: Predicate<unknown>) => {
