@@ -13,7 +13,7 @@ let phone = webview({ screen: { width: 390, height: 844, touch: true } });
 let limes = role("option", { name: "Limes" });
 let mint = role("option", { name: "Mint" });
 let archive = button("Archive");
-let menuItem = (name: string) => role("menuitem", { name });
+let menuItem = (accessibleName: string) => role("menuitem", { name: accessibleName });
 
 afterAll(() => server.stop(true));
 

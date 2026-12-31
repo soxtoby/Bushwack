@@ -255,6 +255,7 @@ let plainPage = `
     <pre>  if (x)\n      y <b>  z</b>\n</pre>
     <table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td><b>2</b> x</td></tr><tr><td>3</td><td>4</td></tr></tbody></table>
     <div style="display: flex"><i>a</i><i>b</i></div><section><div><p>deep <em>er</em></p></div> tail</section>
+    <div style="white-space: pre-line">one   two\n  three <b>four</b></div>
     <details><summary>More</summary>closed</details><div hidden>no</div><div style="text-transform: capitalize">each word</div>
     <button onclick="this.after(' Saved')"> Save <b>it</b> </button>
     <script>for (let element of document.querySelectorAll("b,em,i,th,li,summary")) element.append(document.createElement("span")), element.lastChild.attachShadow({ mode: "open" });</script>`;

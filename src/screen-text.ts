@@ -73,11 +73,12 @@ function textPieces(node: Text): Piece[] {
         return [];
 
     let preformatted = isPreformatted(whiteSpace);
-    return [{ text: transform(preformatted ? node.data : node.data.replace(/\s+/g, " "), textTransform), preformatted }];
+    let collapsed = whiteSpace == "pre-line" ? node.data.replace(/ *\n */g, "\n").replace(/[ \t]+/g, " ") : node.data.replace(/\s+/g, " ");
+    return [{ text: transform(preformatted ? node.data : collapsed, textTransform), preformatted }];
 }
 
 function isPreformatted(whiteSpace: string) {
-    return whiteSpace != "normal" && whiteSpace != "nowrap";
+    return !["normal", "nowrap", "pre-line"].includes(whiteSpace);
 }
 
 function transform(text: string, textTransform: string) {
