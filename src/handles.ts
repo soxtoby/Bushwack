@@ -21,7 +21,7 @@ addEventListener("error", event => {
 
 /** Finds what can be dragged and where to, either by the paths given or from how the page describes itself. */
 export function handles(paths: true | readonly DragPath[]): Handle[] {
-    let watched = window.bushwackWatch.locators.map(locator => new Set(query(locator)));
+    let watched = window.bushwhackWatch.locators.map(locator => new Set(query(locator)));
     let locate = createLocator();
     let found = paths == true ? detectHandles(locate) : paths.flatMap(path => followPath(path, locate));
     return found.flatMap(({ element, to, reach }) => {

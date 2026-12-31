@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { browser, button, click, expectVisible, open, reload, text } from "bushwack";
-import { webview } from "bushwack/bun";
+import { browser, button, click, expectVisible, open, reload, text } from "bushwhack";
+import { webview } from "bushwhack/bun";
 import { chromeBackend } from "../src/webview.js";
 
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });

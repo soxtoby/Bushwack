@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- The package is now `bushwhack`, with the correct spelling, instead of `bushwack`. Change the dependency, and imports from `"bushwack"` and `"bushwack/bun"`.
+
 ### Added
 
 - `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.

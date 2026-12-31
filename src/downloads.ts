@@ -16,7 +16,7 @@ export interface Downloads {
 /** Keeps the files that a tab downloads in a temporary directory. */
 export async function collectDownloads(view: WebView): Promise<Downloads> {
     // Chrome creates this for the first download. Test runners can exit without warning, so nothing is left to delete later than the end of a run.
-    let directory = join(tmpdir(), "bushwack-" + randomUUID());
+    let directory = join(tmpdir(), "bushwhack-" + randomUUID());
     let begun = new Map<string, string>();
     let finished: Download[] = [];
 

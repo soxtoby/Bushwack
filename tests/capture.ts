@@ -1,4 +1,4 @@
-import { Failure } from "bushwack";
+import { Failure } from "bushwhack";
 
 export async function capture(promise: Promise<unknown>) {
     try {

@@ -42,9 +42,9 @@ jobs:
       # A version already on npm is skipped, so a release that failed partway can be re-run.
       - name: Publish to npm
         run: |
-          if ! npm view "bushwack@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
-            bun pm pack --filename "$RUNNER_TEMP/bushwack.tgz" --quiet
-            npm publish "$RUNNER_TEMP/bushwack.tgz"
+          if ! npm view "bushwhack@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
+            bun pm pack --filename "$RUNNER_TEMP/bushwhack.tgz" --quiet
+            npm publish "$RUNNER_TEMP/bushwhack.tgz"
           fi
       - name: Create GitHub release
         run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

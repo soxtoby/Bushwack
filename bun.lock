@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "bushwack",
+      "name": "bushwhack",
       "devDependencies": {
         "@testing-library/dom": "^10.4.1",
         "@types/bun": "^1.3.14",

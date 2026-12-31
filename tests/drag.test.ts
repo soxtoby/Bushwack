@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { after, browser, button, click, drag, eventually, type Exploration, expectVisible, holding, noPageErrors, visible, nth, always, role, rule, settled, testId, text } from "bushwack";
-import { webview } from "bushwack/bun";
+import { after, browser, button, click, drag, eventually, type Exploration, expectVisible, holding, noPageErrors, visible, nth, always, role, rule, settled, testId, text } from "bushwhack";
+import { webview } from "bushwhack/bun";
 import { capture } from "./capture.js";
 
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });

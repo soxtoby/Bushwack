@@ -11,7 +11,7 @@ await Bun.write("dist/instrument.iife", outputs[0]!);
 
 let directories = new Set(Object.keys(metafile!.inputs).filter(path => path.includes("node_modules")).map(packageDirectory));
 let notices = await Promise.all(Array.from(directories).sort().map(notice));
-await Bun.write("dist/third-party-licenses.txt", "Bushwack includes code from these packages.\n\n" + notices.join("\n"));
+await Bun.write("dist/third-party-licenses.txt", "Bushwhack includes code from these packages.\n\n" + notices.join("\n"));
 
 function packageDirectory(path: string) {
     return /^.*node_modules[\\/](@[^\\/]+[\\/])?[^\\/]+/.exec(path)![0];

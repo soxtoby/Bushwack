@@ -1,5 +1,5 @@
 {
-  "name": "bushwack",
+  "name": "bushwhack",
   "version": "0.1.2",
   "description": "Property-based browser testing with scripted and exploratory actions",
   "keywords": [
@@ -14,11 +14,11 @@
   ],
   "license": "MIT",
   "author": "Simon Oxtoby",
-  "homepage": "https://github.com/soxtoby/Bushwack",
-  "bugs": "https://github.com/soxtoby/Bushwack/issues",
+  "homepage": "https://github.com/soxtoby/Bushwhack",
+  "bugs": "https://github.com/soxtoby/Bushwhack/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/soxtoby/Bushwack.git"
+    "url": "git+https://github.com/soxtoby/Bushwhack.git"
   },
   "type": "module",
   "engines": {

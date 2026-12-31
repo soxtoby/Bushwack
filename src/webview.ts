@@ -85,7 +85,7 @@ export function createTab(args: readonly string[]): Tab {
                 await seedStorage(view, pageOrigin, setup.seed);
                 diagnostics = [];
             }
-            await replaceDocumentScript(view, "watch", "window.bushwackWatch=" + JSON.stringify(watch));
+            await replaceDocumentScript(view, "watch", "window.bushwhackWatch=" + JSON.stringify(watch));
             await replaceDocumentScript(view, "beforeLoad", setup.beforeLoad && reportFailure(setup.beforeLoad));
             networkRules = { appUrl: url, allowedOrigins, respond: setup.respond };
             if (network)
@@ -104,7 +104,7 @@ export function createTab(args: readonly string[]): Tab {
             let nodeId = chooserNodeId;
             chooserNodeId = undefined;
             let chooserAccept = nodeId == null ? null : await readAccept(view!, nodeId);
-            let page = await view!.evaluate<PageReading | null>(`window.bushwack.read(${discover}, ${JSON.stringify(chooserAccept)})`);
+            let page = await view!.evaluate<PageReading | null>(`window.bushwhack.read(${discover}, ${JSON.stringify(chooserAccept)})`);
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
@@ -183,7 +183,7 @@ export function createTab(args: readonly string[]): Tab {
         // With no window to show a file chooser in, Chrome reports it here and tells the page that the user canceled it.
         await newView.cdp("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
         downloads = await collectDownloads(newView);
-        await newView.cdp("Runtime.addBinding", { name: "bushwackObserve" });
+        await newView.cdp("Runtime.addBinding", { name: "bushwhackObserve" });
         // Chrome reuses the compiled script between pages as long as its source stays the same, so what a run watches is added separately.
         await newView.cdp("Page.addScriptToEvaluateOnNewDocument", {
             source: "if(window==top&&location.href!='about:blank'){(()=>{" + instrumentation + "\n})();}"
@@ -194,7 +194,7 @@ export function createTab(args: readonly string[]): Tab {
     function watchEvents(events: WebView) {
         events.addEventListener("Runtime.bindingCalled", event => {
             let { name: bindingName, payload } = (event as MessageEvent).data;
-            if (bindingName == "bushwackObserve")
+            if (bindingName == "bushwhackObserve")
                 observations.push(JSON.parse(payload));
         });
         events.addEventListener("Runtime.exceptionThrown", event => {
@@ -320,7 +320,7 @@ export function chromeBackend(args: readonly string[]): WebView.Backend {
 
 /** Runs the script on a blank page at the app's origin, without the app's server knowing. */
 async function seedStorage(view: WebView, origin: string, script: string) {
-    let url = origin + "/bushwack-seed";
+    let url = origin + "/bushwhack-seed";
     let respond = (event: Event) => view.cdp("Fetch.fulfillRequest", {
         requestId: (event as MessageEvent).data.requestId,
         responseCode: 200,
@@ -349,7 +349,7 @@ function reportFailure(script: string) {
         try {
             ${script};
         } catch (error) {
-            window.bushwackSetupError = String(error);
+            window.bushwhackSetupError = String(error);
         }
     }`;
 }
@@ -420,7 +420,7 @@ async function leavePage(view: WebView, aborted: () => boolean) {
     try {
         // The page itself goes to about:blank because Chrome would move a navigation from outside to a new process.
         try {
-            await view.evaluate("window.bushwack.leave()");
+            await view.evaluate("window.bushwhack.leave()");
         } catch (error) {
             if (!isNavigationError(error))
                 return false;
@@ -511,7 +511,7 @@ interface PageMark {
 }
 
 function markPage(view: WebView) {
-    return view.evaluate<PageMark | null>("window.bushwack?.mark() ?? null");
+    return view.evaluate<PageMark | null>("window.bushwhack?.mark() ?? null");
 }
 
 /** Bun's own `goBack` never resolves for a document that is still in memory. */
@@ -543,7 +543,7 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
     let target: Trigger & Point & { end?: Point; native: boolean } | null = null;
     do {
         try {
-            target = await view.evaluate("window.bushwack.prepare(" + JSON.stringify(action) + ")");
+            target = await view.evaluate("window.bushwhack.prepare(" + JSON.stringify(action) + ")");
         } catch (error) {
             // Two elements can match while one replaces the other, and a page can navigate, so only a lasting problem is an error.
             if (Date.now() >= deadlineMs)
@@ -594,7 +594,7 @@ async function readAccept(view: WebView, backendNodeId: number) {
 /** Sets the files of the field being acted on, or presses a button that opens a file chooser. Returns why not, if none opens. */
 async function chooseFiles(view: WebView, sources: FileSource[], pressButton: () => Promise<void>) {
     let files = sources.flatMap(source => "path" in source ? [source.path] : []);
-    let { result: { objectId } } = await view.cdp<{ result: { objectId?: string } }>("Runtime.evaluate", { expression: "window.bushwack.fileInput" });
+    let { result: { objectId } } = await view.cdp<{ result: { objectId?: string } }>("Runtime.evaluate", { expression: "window.bushwhack.fileInput" });
     if (objectId) {
         await view.cdp("DOM.setFileInputFiles", { files, objectId });
         return;

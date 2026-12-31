@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
-import { always, browser, button, click, expectPage, expectState, expectVisible, field, fill, hasValue, reload, rule, text, type Verdict } from "bushwack";
-import { webview } from "bushwack/bun";
+import { always, browser, button, click, expectPage, expectState, expectVisible, field, fill, hasValue, reload, rule, text, type Verdict } from "bushwhack";
+import { webview } from "bushwhack/bun";
 import { capture } from "./capture.js";
 
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });

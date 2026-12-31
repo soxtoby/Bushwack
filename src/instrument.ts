@@ -11,10 +11,10 @@ import { closest, contains, elementAt, findRoots, followRoots, trees } from "./t
 
 declare global {
     interface Window {
-        bushwackWatch: Watch;
-        bushwackSetupError?: string;
-        bushwackObserve(value: string): void;
-        bushwack: { read: typeof read; prepare: typeof prepare; mark: typeof mark; leave: typeof leave; fileInput?: HTMLInputElement };
+        bushwhackWatch: Watch;
+        bushwhackSetupError?: string;
+        bushwhackObserve(value: string): void;
+        bushwhack: { read: typeof read; prepare: typeof prepare; mark: typeof mark; leave: typeof leave; fileInput?: HTMLInputElement };
     }
 }
 
@@ -31,7 +31,7 @@ let observer = new MutationObserver(records => {
     noteMutations(records);
     sample();
 });
-window.bushwack = { read, prepare, mark, leave };
+window.bushwhack = { read, prepare, mark, leave };
 addEventListener("DOMContentLoaded", () => {
     scriptsRan = true;
     // The parser can add a shadow root to an element that is already on the page, which nothing reports.
@@ -43,8 +43,8 @@ addEventListener("beforeunload", event => leaving && event.stopImmediatePropagat
 
 /** `chooserAccept` is what a file chooser asked for, if one has opened since the last reading. */
 function read(discover: boolean, chooserAccept: string | null) {
-    if (window.bushwackSetupError)
-        throw new Error("The beforeLoad script failed: " + window.bushwackSetupError);
+    if (window.bushwhackSetupError)
+        throw new Error("The beforeLoad script failed: " + window.bushwhackSetupError);
 
     // Chrome can run the injected script before the new document has a body.
     if (!document.body)
@@ -61,7 +61,7 @@ function read(discover: boolean, chooserAccept: string | null) {
 }
 
 function discoverUses() {
-    let { drags, gestures: wanted } = window.bushwackWatch;
+    let { drags, gestures: wanted } = window.bushwhackWatch;
     let found = controls();
     return { controls: found, handles: drags && handles(drags), gestures: wanted && gestures(wanted, found) };
 }
@@ -154,7 +154,7 @@ function sample(force = false, animating = finiteAnimations().length > 0) {
     dirty = false;
     lastSnapshot = snapshot;
     let queried = new Map<string, HTMLElement[]>();
-    let values = window.bushwackWatch.conditions.map(({ target, kind }) => {
+    let values = window.bushwhackWatch.conditions.map(({ target, kind }) => {
         let key = JSON.stringify(target);
         let elements = queried.get(key);
         if (!elements) {
@@ -168,7 +168,7 @@ function sample(force = false, animating = finiteAnimations().length > 0) {
     if (force || key != previous) {
         previous = key;
         let observation: Observation = { ...state, timeMs: now() };
-        window.bushwackObserve(JSON.stringify(observation));
+        window.bushwhackObserve(JSON.stringify(observation));
     }
 }
 
@@ -206,7 +206,7 @@ function prepare(action: Action) {
     if (!element || isDisabled(element) && action.kind != "hover" || action.kind == "fill" && textField(element)?.readOnly)
         return null;
 
-    window.bushwack.fileInput = fileInputs[0];
+    window.bushwhack.fileInput = fileInputs[0];
     let point = (fileInputs[0] ? standIns(fileInputs[0]) : [element]).map(reach).find(reached => reached);
     if (!point)
         return null;
@@ -222,7 +222,7 @@ function prepare(action: Action) {
     let trigger = { ...point, end, native: closest(element, "[draggable=true]") != null, matches: matches(element), timeMs: now() };
     lastTarget = element;
     afterAction = true;
-    if (window.bushwackWatch.gestures?.hover)
+    if (window.bushwhackWatch.gestures?.hover)
         noteAction(action.kind == "hover");
     if (action.kind == "hover")
         noteHovered(action.target);
@@ -282,7 +282,7 @@ function isOnScreen({ x, y }: { x: number; y: number }) {
 }
 
 function matches(element: HTMLElement) {
-    return window.bushwackWatch.locators.flatMap((locator, index) => query(locator).includes(element) ? [index] : []);
+    return window.bushwhackWatch.locators.flatMap((locator, index) => query(locator).includes(element) ? [index] : []);
 }
 
 function fieldValue(element: HTMLElement) {

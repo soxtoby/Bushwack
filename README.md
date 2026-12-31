@@ -1,12 +1,12 @@
-# <img src="assets/bushwack-b.svg" width="40" height="40" align="top" alt=""> Bushwack
+# <img src="assets/bushwhack-b.svg" width="40" height="40" align="top" alt=""> Bushwhack
 
-Bushwack finds UI bugs you didn't think to write a test for. You write rules that your app must always follow. Bushwack then uses your app in a real browser and tells you when a rule is broken. Bushwack can follow steps you script, try inputs it generates, or explore the app by itself.
+Bushwhack finds UI bugs you didn't think to write a test for. You write rules that your app must always follow. Bushwhack then uses your app in a real browser and tells you when a rule is broken. Bushwhack can follow steps you script, try inputs it generates, or explore the app by itself.
 
-A typical browser test follows one path with one set of data and checks the few things you remembered to assert. Bushwack adds three things:
+A typical browser test follows one path with one set of data and checks the few things you remembered to assert. Bushwhack adds three things:
 
 - **Rules that are checked throughout.** "The total always matches the fares" is checked at every step of every test, not just where you wrote an assertion.
 - **Many cases from one test.** Generate names, amounts and sequences of clicks instead of picking a few by hand.
-- **Small, repeatable failures.** When a long sequence breaks a rule, Bushwack cuts it down to the steps that matter and gives you a line of code that replays them.
+- **Small, repeatable failures.** When a long sequence breaks a rule, Bushwhack cuts it down to the steps that matter and gives you a line of code that replays them.
 
 Tests are plain TypeScript. They run in your existing test runner, such as `bun:test` or Vitest.
 
@@ -17,8 +17,8 @@ This ferry booking page charges $12 per adult and $6 per child. The test states 
 ```ts
 import { test } from "bun:test";
 import * as fc from "fast-check";
-import { always, browser, button, click, rule } from "bushwack";
-import { webview } from "bushwack/bun";
+import { always, browser, button, click, rule } from "bushwhack";
+import { webview } from "bushwhack/bun";
 
 let fareIsCorrect = rule("Total matches passenger fares", always(state => {
     let ticket = state.text.match(/(\d+) adults?, (\d+) child[^$]*\$(\d+)/);
@@ -43,7 +43,7 @@ test("Fares add up for any group", async () => {
 }, 30_000);
 ```
 
-The page has a bug: children pay the adult fare. Whichever group reveals it, Bushwack reduces the failure to a single click:
+The page has a bug: children pay the adult fare. Whichever group reveals it, Bushwhack reduces the failure to a single click:
 
 ```text
 Total matches passenger fares — Expected $18. The ticket shows $24.
@@ -56,19 +56,19 @@ To run it yourself, start the example app with `bun run example`. For a fuller t
 
 ## Install
 
-Bushwack runs on Windows, macOS and Linux. You need [Bun](https://bun.sh) 1.5 or later, and Chrome, Chromium, Edge or Brave. Tests can run under Node, but `bun` must be on your `PATH` because it drives the browser.
+Bushwhack runs on Windows, macOS and Linux. You need [Bun](https://bun.sh) 1.5 or later, and Chrome, Chromium, Edge or Brave. Tests can run under Node, but `bun` must be on your `PATH` because it drives the browser.
 
-Install Bushwack along with [fast-check](https://fast-check.dev), which generates the inputs:
+Install Bushwhack along with [fast-check](https://fast-check.dev), which generates the inputs:
 
 ```sh
-bun add --dev bushwack fast-check@5
+bun add --dev bushwhack fast-check@5
 ```
 
-Bushwack is an ES module.
+Bushwhack is an ES module.
 
 ### Choose or configure the browser
 
-Bushwack finds an installed browser by itself. To use a different one, set the `BUN_CHROME_PATH` environment variable to its path.
+Bushwhack finds an installed browser by itself. To use a different one, set the `BUN_CHROME_PATH` environment variable to its path.
 
 To launch it with extra command-line options, pass them to `webview`. For example, Chrome needs `--no-sandbox` to run as root, which is common in Docker:
 
@@ -93,8 +93,8 @@ With `touch`, clicks become taps and pages are laid out as they would be in a mo
 Start with a path you already know. Pass `run` a list of steps:
 
 ```ts
-import { browser, button, click, expectVisible, field, fill, noConsoleErrors, noFailedRequests, noPageErrors, text } from "bushwack";
-import { webview } from "bushwack/bun";
+import { browser, button, click, expectVisible, field, fill, noConsoleErrors, noFailedRequests, noPageErrors, text } from "bushwhack";
+import { webview } from "bushwhack/bun";
 
 let ui = browser({
     driver: webview(),
@@ -423,7 +423,7 @@ expect(runs.some(run => run.endedEarly)).toBe(false);
 
 With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
-Some controls only show while the mouse is over the row or card they're in. When Bushwack finds a usable control that is hidden, it hovers over what surrounds it, and if something shows, uses that next. A hover that reveals nothing stays in the recorded steps, because it can still affect the app, but doesn't count towards `steps`. After a few of those, places that look the same are left alone. Nothing is hovered over on a touch screen.
+Some controls only show while the mouse is over the row or card they're in. When Bushwhack finds a usable control that is hidden, it hovers over what surrounds it, and if something shows, uses that next. A hover that reveals nothing stays in the recorded steps, because it can still affect the app, but doesn't count towards `steps`. After a few of those, places that look the same are left alone. Nothing is hovered over on a touch screen.
 
 Some apps only add a control to the page once the mouse is over a row. Nothing shows that it will appear, and trying every row would slow exploration down, so it isn't found this way. Hover over the row in `setup`, and the walk starts with what that adds:
 
@@ -450,11 +450,11 @@ await ui.explore({
 
 Files without a `target` go to any other field that accepts them. Here, a field with `accept="image/*"` only gets the photo, and one with no `accept` gets the photo or the menu. **Restore backup** only gets its own two files, whatever its `accept` says, so you can also try files it should reject. A field that nothing suits is left alone.
 
-The `target` can also be a button that opens a file chooser. Bushwack clicks such a button once, as if the user had canceled, to learn what it asks for. A `downloaded` file is used once the page has downloaded it.
+The `target` can also be a button that opens a file chooser. Bushwhack clicks such a button once, as if the user had canceled, to learn what it asks for. A `downloaded` file is used once the page has downloaded it.
 
 ### Explore by dragging
 
-There is no standard way for a page to say what can be dragged. With `drags: true`, Bushwack goes by the signs that most pages give:
+There is no standard way for a page to say what can be dragged. With `drags: true`, Bushwhack goes by the signs that most pages give:
 
 | What it drags | Where to |
 | --- | --- |
@@ -462,7 +462,7 @@ There is no standard way for a page to say what can be dragged. With `drags: tru
 | Sliders and splitters, by their role or `input` type | Anywhere along their track |
 | Elements with `cursor: grab`, `touch-action: none` or an `aria-roledescription` such as "sortable" | Similar elements, or anywhere nearby |
 
-A handle that only shows while the mouse is over its row is found too. Bushwack hovers over the row first, then drags the handle.
+A handle that only shows while the mouse is over its row is found too. Bushwhack hovers over the row first, then drags the handle.
 
 To find the places that accept a drop, it sends a `dragover` event to elements and sees which ones respond. Your app's handlers run, but errors they throw are ignored.
 
@@ -478,7 +478,7 @@ await ui.explore({
 });
 ```
 
-Unlike the target of a step, `from` and `to` can match any number of elements. Bushwack picks one of each. Leave `to` out for something that can go anywhere nearby. A single path doesn't need the list. Use `exclude` to leave something where it is.
+Unlike the target of a step, `from` and `to` can match any number of elements. Bushwhack picks one of each. Leave `to` out for something that can go anywhere nearby. A single path doesn't need the list. Use `exclude` to leave something where it is.
 
 ### Explore with other clicks
 
@@ -505,7 +505,7 @@ await ui.replay([{"kind":"click","target":{"by":"role","value":"button","options
 
 Fix the bug, run the replay to confirm, and keep it as a regression test if you like.
 
-Bushwack removes steps while the same failure still happens, so what you see is usually much shorter than what it first ran. It isn't always the shortest possible version.
+Bushwhack removes steps while the same failure still happens, so what you see is usually much shorter than what it first ran. It isn't always the shortest possible version.
 
 ### Get a report
 
@@ -513,8 +513,8 @@ An HTML report shows each step with its screenshot, and the checks and errors at
 
 ```ts
 import { afterAll } from "bun:test";
-import { browser, htmlReport } from "bushwack";
-import { webview } from "bushwack/bun";
+import { browser, htmlReport } from "bushwhack";
+import { webview } from "bushwhack/bun";
 
 let report = htmlReport(".output/booking.html", "Booking");
 afterAll(() => report.save());
@@ -528,7 +528,7 @@ function booking(scenario: string) {
 }
 ```
 
-By default, passing tests take no screenshots, so reports cost little in CI. When a test fails, Bushwack replays the failing steps once to take them. Upload the file as a build artifact to look at failures later.
+By default, passing tests take no screenshots, so reports cost little in CI. When a test fails, Bushwhack replays the failing steps once to take them. Upload the file as a build artifact to look at failures later.
 
 Set `capture: "always"` to see every step of passing tests too, or `"never"` for no screenshots. Give each report its own path.
 
@@ -585,13 +585,13 @@ let ui = browser({
 });
 ```
 
-An `open` step can also go to these origins. Bushwack clears what they store in the browser before each run, just as it does for your app. With `noFailedRequests` in your rules, a blocked request fails the test and the message names its URL.
+An `open` step can also go to these origins. Bushwhack clears what they store in the browser before each run, just as it does for your app. With `noFailedRequests` in your rules, a blocked request fails the test and the message names its URL.
 
 Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclude` to keep exploration away from controls that open them.
 
 ## Keep tests fast and reliable
 
-**Expect something the action changes.** An expectation that becomes true after an action finishes immediately. One that was already true can't show that anything happened, so Bushwack has to wait for the page to go quiet. The report marks those steps **Waited**.
+**Expect something the action changes.** An expectation that becomes true after an action finishes immediately. One that was already true can't show that anything happened, so Bushwhack has to wait for the page to go quiet. The report marks those steps **Waited**.
 
 ```ts
 // The Email field was visible all along, so this waits.
@@ -609,12 +609,12 @@ Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclu
 
 ## Good to know
 
-- Bushwack drives the browser with [Bun's WebView](https://bun.sh/docs/runtime/webview), which is still experimental. If a new Bun version causes trouble, go back to the previous one and [report it](https://github.com/soxtoby/Bushwack/issues).
+- Bushwhack drives the browser with [Bun's WebView](https://bun.sh/docs/runtime/webview), which is still experimental. If a new Bun version causes trouble, go back to the previous one and [report it](https://github.com/soxtoby/Bushwhack/issues).
 - Text that appears and disappears very quickly can be missed.
 - A seed repeats the generated choices, but page timing can still change what exploration finds. Use the replay line to repeat a failure.
 - Tests running at the same time each get their own Chrome. Limit how many run at once if your machine struggles.
 
-## Work on Bushwack
+## Work on Bushwhack
 
 Run `bun install` once.
 
