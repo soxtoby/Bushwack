@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.2
+
 ### Added
 
 - `beforeLoad` option for `browser` to run a script in every document before the app's own scripts, such as to replace a browser API.

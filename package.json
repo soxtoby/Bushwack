@@ -1,6 +1,6 @@
 {
   "name": "bushwack",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Property-based browser testing with scripted and exploratory actions",
   "keywords": [
     "testing",
