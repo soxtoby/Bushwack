@@ -4,7 +4,7 @@ import {
     type Action, type Download, type DragPath, type FileSource, type Locator, type Navigation, type NetworkChange, type Step
 } from "./api.js";
 import type { Control, Handle } from "./driver.js";
-import { latestDownload } from "./files.js";
+import { isAccepted, latestDownload } from "./files.js";
 import type { Scenario } from "./scenario.js";
 
 export interface Options {
@@ -21,8 +21,11 @@ export interface Exploration extends Options {
     exclude?: readonly Locator[];
     /** Reloads the page now and then, in place of about one step in ten. */
     reloads?: boolean;
-    /** Files to choose from wherever the page asks for one. A string is a path. File fields are left alone if there are none. */
-    files?: readonly (string | FileSource)[];
+    /**
+     * Files to choose from wherever the page asks for one like it. A string is a path. A field that none of them suit is left alone.
+     * Pair a field, or a button that opens a file chooser, with a list to give it exactly those files.
+     */
+    files?: readonly (string | FileSource | readonly [Locator, readonly (string | FileSource)[]])[];
     /** Uses links that download a file. Without this, only buttons can start a download. */
     downloads?: boolean;
     /** Drags things as well as clicking them. Give paths to say what can go where, or `true` to work it out from the page. */
@@ -43,7 +46,8 @@ export interface Screen {
 
 export function explorer(options: Exploration) {
     let { inputs = [], exclude = [], steps = 20, reloads = false, downloads = false, network = [] } = options;
-    let files = options.files?.map(toFileSource) ?? [];
+    let files = options.files?.flatMap(entry => isPaired(entry) ? [] : [toFileSource(entry)]) ?? [];
+    let pairedFiles = options.files?.filter(isPaired).map(([locator, sources]) => ({ locator, files: sources.map(toFileSource) })) ?? [];
     let drags = !options.drags || options.drags == true ? options.drags || undefined : [options.drags].flat() as DragPath[];
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
@@ -55,7 +59,7 @@ export function explorer(options: Exploration) {
         custom: fc.tuple(...inputs.map(([, arbitrary]) => arbitrary)),
         // Generating these when they are not wanted would change every other choice that a seed makes.
         ...reloads && { reload: fc.oneof({ weight: 9, arbitrary: fc.constant(false) }, { weight: 1, arbitrary: fc.constant(true) }) },
-        ...files.length && { file: fc.nat() },
+        ...options.files?.length && { file: fc.nat() },
         ...network.length && { network: fc.oneof({ weight: 9, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary: fc.nat() }) },
         ...drags && { drag: fc.record({ place: fc.nat(), x: fc.nat({ max: 1000 }), y: fc.nat({ max: 1000 }) }) }
     });
@@ -63,7 +67,7 @@ export function explorer(options: Exploration) {
     let tried = new Set<string>();
     return {
         drags,
-        locators: [...exclude, ...inputs.map(([locator]) => locator)],
+        locators: [...exclude, ...inputs.map(([locator]) => locator), ...pairedFiles.map(({ locator }) => locator)],
         walks: fc.array(choice, { minLength: steps, maxLength: steps }),
         choose({ url, controls, handles, downloads: downloaded, steps: taken }: Screen, input: Input): Action | Navigation | NetworkChange | undefined {
             if (input.reload)
@@ -71,17 +75,15 @@ export function explorer(options: Exploration) {
             if (input.network != null)
                 return toggle(network[input.network % network.length]!, taken);
 
-            let availableFiles = files.filter(source => !("download" in source) || latestDownload(source.download, downloaded));
-            let takesFile = ({ type, opensFiles }: Control) => availableFiles.length > 0 && (type == "file" || !!opensFiles);
-            let usable = controls.filter(control => !isExcluded(control)
-                && (control.type != "file" || takesFile(control))
+            let usable = controls.map(control => ({ ...control, files: filesFor(control, downloaded) })).filter(control => !isExcluded(control)
+                && (control.type != "file" || control.files.length)
                 && (control.type != "download" || downloads));
             let screen = url + JSON.stringify(usable.map(control => control.target));
 
             // Choosing a file is something new to try with a button that has only been clicked, and so is dragging it.
             let options = [
-                ...usable.map(control => takesFile(control)
-                    ? { key: "choose for", target: control.target, act: () => chooseFile(control.target, availableFiles[input.file! % availableFiles.length]!) }
+                ...usable.map(control => control.files.length
+                    ? { key: "choose for", target: control.target, act: () => chooseFile(control.target, control.files[input.file! % control.files.length]!) }
                     : { key: "use", target: control.target, act: () => use(control, input) }),
                 ...handles.filter(handle => !isExcluded(handle)).map(handle =>
                     ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) }))
@@ -99,6 +101,16 @@ export function explorer(options: Exploration) {
 
     function isExcluded({ matches }: Control | Handle) {
         return matches.some(index => index < exclude.length);
+    }
+
+    /** The files that the control could be given now, which for most controls is none. */
+    function filesFor({ accept, matches }: Control, downloaded: readonly Download[]) {
+        if (accept == null)
+            return [];
+
+        let paired = pairedFiles.find((_, index) => matches.includes(exclude.length + inputs.length + index));
+        return (paired?.files ?? files).filter(source => (!("download" in source) || latestDownload(source.download, downloaded))
+            && (paired || isAccepted(source, accept, downloaded)));
     }
 
     function use({ target, type, options, matches }: Control, input: Input) {
@@ -120,6 +132,10 @@ export function explorer(options: Exploration) {
 
         return click(target);
     }
+}
+
+function isPaired(entry: NonNullable<Exploration["files"]>[number]): entry is readonly [Locator, readonly (string | FileSource)[]] {
+    return Array.isArray(entry);
 }
 
 /** Being dropped anywhere counts as one more place. */

@@ -27,7 +27,8 @@ addEventListener("DOMContentLoaded", () => scriptsRan = true, true);
 // Registered before the page's own listeners, which could otherwise hold the tab with a prompt.
 addEventListener("beforeunload", event => leaving && event.stopImmediatePropagation(), true);
 
-function read(discover: boolean, openedFileChooser: boolean) {
+/** `chooserAccept` is what a file chooser asked for, if one has opened since the last reading. */
+function read(discover: boolean, chooserAccept: string | null) {
     if (window.bushwackSetupError)
         throw new Error("The beforeLoad script failed: " + window.bushwackSetupError);
 
@@ -35,8 +36,8 @@ function read(discover: boolean, openedFileChooser: boolean) {
     if (!document.body)
         return null;
 
-    if (openedFileChooser && lastTarget)
-        noteFileButton(lastTarget);
+    if (chooserAccept != null && lastTarget)
+        noteFileButton(lastTarget, chooserAccept);
 
     watchChanges();
     let animating = finiteAnimations().length > 0;

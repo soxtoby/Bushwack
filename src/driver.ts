@@ -10,8 +10,8 @@ export interface Control {
     /** The type of a field, or "download" for a link that downloads a file, or "click" for anything else. */
     type: string;
     options?: string[];
-    /** Whether using this has opened a file chooser. */
-    opensFiles?: boolean;
+    /** Which files it asks for, in the form of the `accept` attribute, if it is a file field or has opened a file chooser. */
+    accept?: string;
 }
 
 /** Something that can be dragged. */

@@ -44,8 +44,8 @@ export function createTab(args: readonly string[]): Tab {
     let networkRules: NetworkRules;
     let view: WebView | undefined;
     let downloads: Downloads;
-    /** Whether the page has opened a file chooser since the last reading. */
-    let openedFileChooser = false;
+    /** The field behind a file chooser that has opened since the last reading. */
+    let chooserNodeId: number | undefined;
     let left: Promise<boolean> | undefined;
     let documentScripts = new Map<"watch" | "beforeLoad", { source: string; identifier: string }>();
     let blockedKey: string | undefined;
@@ -70,7 +70,7 @@ export function createTab(args: readonly string[]): Tab {
             pending.clear();
             requests.clear();
             downloads.clear();
-            openedFileChooser = false;
+            chooserNodeId = undefined;
 
             pageOrigin = new URL(url).origin;
             let origins = [pageOrigin, ...allowedOrigins];
@@ -100,9 +100,10 @@ export function createTab(args: readonly string[]): Tab {
         },
         async read(discover) {
             // The page can open one while this waits for it, which the next reading then reports.
-            let opened = openedFileChooser;
-            openedFileChooser = false;
-            let page = await view!.evaluate<{ controls: Control[]; handles: Handle[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${opened})`);
+            let nodeId = chooserNodeId;
+            chooserNodeId = undefined;
+            let chooserAccept = nodeId == null ? null : await readAccept(view!, nodeId);
+            let page = await view!.evaluate<{ controls: Control[]; handles: Handle[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${JSON.stringify(chooserAccept)})`);
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
@@ -213,7 +214,7 @@ export function createTab(args: readonly string[]): Tab {
             if ((event as MessageEvent).data.type == "beforeunload")
                 await events.cdp("Page.handleJavaScriptDialog", { accept: true });
         });
-        events.addEventListener("Page.fileChooserOpened", () => openedFileChooser = true);
+        events.addEventListener("Page.fileChooserOpened", event => chooserNodeId = (event as MessageEvent).data.backendNodeId);
         events.addEventListener("Network.requestWillBeSent", event => {
             let { type, requestId, request } = (event as MessageEvent).data;
             requests.set(requestId, { url: request.url, faked: !!network?.isFaked(request), offline: !!network?.offline });
@@ -555,6 +556,17 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
             await view.press("Backspace");
     }
     return target;
+}
+
+/** The field may never have been part of the page, so only its ID leads to it. If it is gone by now, any file will do. */
+async function readAccept(view: WebView, backendNodeId: number) {
+    try {
+        let { object: { objectId } } = await view.cdp<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId });
+        let { result } = await view.cdp<{ result: { value?: string } }>("Runtime.callFunctionOn", { objectId, functionDeclaration: "function() { return this.accept; }", returnByValue: true });
+        return result.value ?? "";
+    } catch {
+        return "";
+    }
 }
 
 /** Sets the files of the field being acted on, or presses a button that opens a file chooser. Returns why not, if none opens. */

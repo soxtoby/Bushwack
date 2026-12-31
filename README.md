@@ -368,7 +368,7 @@ test("Explore booking", async () => {
 | `exclude` | Controls to leave alone |
 | `steps` | The most actions to take in each run (20 by default) |
 | `reloads` | Set to `true` to also reload the page now and then, for about one step in ten |
-| `files` | Files to choose from wherever the page asks for one, such as `["photo.png", file("notes.txt", "Two limes")]`. Without this, file fields are left alone |
+| `files` | [Files to choose from](#explore-with-files) wherever the page asks for one. Without this, file fields are left alone |
 | `downloads` | Set to `true` to also use links that download a file |
 | `drags` | Set to `true` to also [drag things](#explore-by-dragging), or say what can be dragged where |
 | `network` | Network steps to turn on and off now and then, such as `[offline(), respond("POST /api/orders", { status: 503 })]`, for about one step in ten |
@@ -383,11 +383,27 @@ let { runs } = await ui.explore({ steps: 12 });
 expect(runs.some(run => run.endedEarly)).toBe(false);
 ```
 
-To try restoring what your app exports, include `downloaded("backup.json")` in `files`. It is used once the page has downloaded that file. A button that opens a file chooser is clicked first, as if the user had canceled, and given files after that.
-
 With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
 Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
+
+### Explore with files
+
+List the files to use, and each field is given the ones that its `accept` attribute allows. Pair a field with its own list to choose for yourself:
+
+```ts
+await ui.explore({
+    files: [
+        "tests/photo.png",
+        "tests/menu.pdf",
+        [field("Restore backup"), [downloaded("backup.json"), file("broken.json", "{")]]
+    ]
+});
+```
+
+Here, a field with `accept="image/*"` only gets the photo, and one with no `accept` gets the photo or the menu. **Restore backup** only gets the two files it is paired with, whatever its `accept` says, so you can also try files it should reject. A field that nothing suits is left alone.
+
+A pair works for a button that opens a file chooser too. Bushwack clicks such a button once, as if the user had canceled, to learn what it asks for. A `downloaded` file is used once the page has downloaded it.
 
 ### Explore by dragging
 

@@ -2,11 +2,11 @@ import type { Control } from "./driver.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 import { createFinder } from "./finder.js";
 
-let fileButtons = new WeakSet<HTMLElement>();
+let fileButtons = new WeakMap<HTMLElement, string>();
 
 /** Nothing on the page says that a button opens a file chooser, so that is only known once one has. */
-export function noteFileButton(element: HTMLElement) {
-    fileButtons.add(element);
+export function noteFileButton(element: HTMLElement, accept: string) {
+    fileButtons.set(element, accept);
 }
 
 export function controls(): Control[] {
@@ -41,7 +41,7 @@ export function controls(): Control[] {
             type: element.matches("a[download]") ? "download" : input?.type ?? "click",
             matches: watched.flatMap((set, index) => set.has(element) ? [index] : []),
             options,
-            opensFiles: fileButtons.has(element)
+            accept: isFileInput(element) ? element.accept : fileButtons.get(element)
         }];
     });
 }

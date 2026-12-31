@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import {
-    after, always, browser, button, chooseFile, click, downloaded, eventually, expectDownload, expectVisible, field, file, link, noPageErrors, rule, settled, text,
+    after, always, browser, button, chooseFile, click, downloaded, eventually, expectDownload, expectVisible, field, file, link, noPageErrors, type Result, rule, settled, text,
     type Verdict, visible
 } from "bushwack";
 import { webview } from "bushwack/bun";
@@ -132,6 +132,20 @@ describe("exploration", () => {
         expect(new Set(chosen.map(step => JSON.stringify(step.files)))).toEqual(new Set([JSON.stringify([notes]), '[{"path":"bunfig.toml"}]']));
     }, 15000);
 
+    test("gives each field the kinds of file it accepts", async () => {
+        let result = await browser({ driver, url: url + "kinds" }).explore({ steps: 80, seed: 1, files: [file("limes.PNG", "image"), file("bar.zip", "zip"), file("bar.json", "{}")] });
+
+        expect(filesGiven(result)).toEqual({ Picture: ["limes.PNG"], Backup: ["bar.json", "bar.zip"], Scan: ["limes.PNG"], Anything: ["bar.json", "bar.zip", "limes.PNG"] });
+    }, 15000);
+
+    test("gives a field exactly the files it is paired with", async () => {
+        let files = [file("limes.png", "image"), [field("Picture"), [notes]], [button("Scan"), [file("scan.pdf", "")]]] as const;
+
+        let result = await browser({ driver, url: url + "kinds" }).explore({ steps: 30, seed: 1, files });
+
+        expect(filesGiven(result)).toEqual({ Picture: ["notes.txt"], Scan: ["scan.pdf"], Anything: ["limes.png"] });
+    }, 15000);
+
     test("finds, reduces and replays a file that breaks the page", async () => {
         let sut = browser({ driver, url, rules: [noPageErrors] });
 
@@ -160,7 +174,38 @@ describe("exploration", () => {
     }, 15000);
 });
 
+/** Lists the names of the files that each field was given. */
+function filesGiven({ runs }: Result) {
+    let given: Record<string, string[]> = {};
+    for (let step of runs[0]!.steps) {
+        if (step.kind == "choose") {
+            let names = step.files.flatMap(source => "name" in source ? [source.name] : []);
+            let target = step.target.options?.name ?? step.target.value;
+            given[target] = Array.from(new Set([...given[target] ?? [], ...names])).sort();
+        }
+    }
+    return given;
+}
+
 function serve(request: Request) {
+    if (new URL(request.url).pathname == "/kinds")
+        return new Response(`
+            <!doctype html>
+            <link rel="icon" href="data:,">
+            <label>Picture<input type="file" accept="image/*"></label>
+            <label>Backup<input type="file" accept=".zip, application/json"></label>
+            <label>Anything<input type="file"></label>
+            <label>Sound<input type="file" accept="audio/*"></label>
+            <button onclick="scan()">Scan</button>
+            <script>
+                function scan() {
+                    let input = document.createElement("input");
+                    input.type = "file";
+                    input.accept = "image/png";
+                    input.click();
+                }
+            </script>`, { headers: { "content-type": "text/html" } });
+
     if (new URL(request.url).pathname == "/report")
         return new Response("a,b", { headers: { "content-disposition": "attachment; filename=report.csv" } });
 
