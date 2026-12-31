@@ -9,7 +9,13 @@ export interface HoverPlace {
     look: string;
 }
 
+interface HiddenPart {
+    path: string;
+    label: string;
+}
+
 const maxPlacesPerLook = 3;
+const maxKindsPerTrait = 5;
 let hovered = new WeakSet<HTMLElement>();
 let offered = new Map<string, HTMLElement>();
 
@@ -34,19 +40,23 @@ export function findHoverPlaces(locate: (element: HTMLElement) => Locator | unde
     });
 }
 
-/** Describes the hidden parts of everything that has a control hidden in it. */
+/** Finds the hidden parts of everything that has a control hidden in it. */
 function findSurroundings() {
-    let hiddenParts = new Map<HTMLElement, Set<string>>();
+    let surroundings = new Map<HTMLElement, HiddenPart[]>();
     // Controls hidden together have the same surroundings, and a long list can have thousands of them.
-    let known = new Map<Element, { shown?: Element; path: string }>();
+    let known = new Map<Element, { shown: Element; path: string }>();
     for (let control of hiddenControls()) {
         let { shown, path } = lookOutFrom(control);
-        if (shown instanceof HTMLElement && !isPage(shown))
-            hiddenParts.set(shown, (hiddenParts.get(shown) ?? new Set()).add(path));
+        // The mouse is already over it, so moving there would change nothing.
+        if (shown instanceof HTMLElement && !isPage(shown) && !shown.matches(":hover")) {
+            let parts = surroundings.get(shown) ?? [];
+            parts.push({ path, label: labelOf(control) });
+            surroundings.set(shown, parts);
+        }
     }
-    return hiddenParts;
+    return surroundings;
 
-    function lookOutFrom(element: Element): { shown?: Element; path: string } {
+    function lookOutFrom(element: Element): { shown: Element; path: string } {
         let found = known.get(element);
         if (!found) {
             let parent = parentOf(element);
@@ -58,15 +68,33 @@ function findSurroundings() {
     }
 }
 
-function groupByLook(hiddenParts: Map<HTMLElement, Set<string>>) {
-    let groups = new Map<string, HTMLElement[]>();
-    for (let [element, parts] of hiddenParts) {
-        let look = [lookOf(element), ...Array.from(parts).sort()].join("\n");
-        let group = groups.get(look);
+function groupByLook(surroundings: Map<HTMLElement, HiddenPart[]>) {
+    let built = groupBy(surroundings.keys(), element => [lookOf(element), ...element.getAttributeNames().sort(), ...surroundings.get(element)!.map(({ path }) => path).sort()].join("\n"));
+    return new Map(Array.from(built).flatMap(([look, alike]) =>
+        Array.from(groupBy(alike, tellApart(alike, surroundings)), ([differences, places]) => [look + differences, places] as const)));
+}
+
+/** Rows that are built the same can still differ, such as by a status or by the name of a button. What most of them have a value of their own for, such as an ID, says nothing about how they behave. */
+function tellApart(alike: HTMLElement[], surroundings: Map<HTMLElement, HiddenPart[]>) {
+    let traits = [
+        ...alike[0]!.getAttributeNames().map(attributeName => (element: HTMLElement) => element.getAttribute(attributeName)),
+        (element: HTMLElement) => surroundings.get(element)!.map(({ label }) => label).sort().join("\n")
+    ].filter(trait => {
+        let { size } = new Set(alike.map(trait));
+        return size > 1 && size <= maxKindsPerTrait && size < alike.length;
+    });
+    return (element: HTMLElement) => traits.map(trait => "\n" + trait(element)).join("");
+}
+
+function groupBy<T>(items: Iterable<T>, keyOf: (item: T) => string) {
+    let groups = new Map<string, T[]>();
+    for (let item of items) {
+        let key = keyOf(item);
+        let group = groups.get(key);
         if (group)
-            group.push(element);
+            group.push(item);
         else
-            groups.set(look, [element]);
+            groups.set(key, [item]);
     }
     return groups;
 }
@@ -89,6 +117,10 @@ function isPage(element: Element) {
 function hasVisibleArea(element: Element) {
     let { width, height } = element.getBoundingClientRect();
     return width > 0 && height > 0 && isVisible(element as HTMLElement);
+}
+
+function labelOf(control: HTMLElement) {
+    return control.getAttribute("aria-label") || control.title || control.textContent!.trim();
 }
 
 function lookOf(element: Element) {

@@ -142,6 +142,9 @@ interface Walk {
     giveUpOn?(hover: Action): void;
 }
 
+/** Keeps a page with many hidden controls of different kinds from filling a walk. */
+const maxUselessHovers = 10;
+
 type Attempt = (steps: readonly Step[], shrinking?: boolean, walk?: Walk) => Promise<Failure | undefined>;
 
 async function suite(config: Config, options: Options, run: (attempt: Attempt, seed: number) => Promise<Failure | void>): Promise<Result> {
@@ -211,6 +214,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let files = createFiles();
     let downloads: Download[] = [];
     let expectedDownloads = new Set<Download>();
+    let uselessHovers = 0;
     let page: Page = {
         downloads,
         read: (callback, argument) => session.evaluate(callInPage(callback.toString(), argument)) as Promise<any>
@@ -409,9 +413,16 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 deadlineMs = Math.min(deadlineMs, Date.now() + timeoutMs);
                 attempts++;
                 startFrame(action);
-                performed = !!await perform(action, 100) && (action.kind != "hover" || await revealsControls(action));
+                let happened = !!await perform(action, 100);
+                // Even a hover that reveals nothing can affect what happens later, so it stays in the trace, but the walk still has a step to take.
+                performed = happened && (action.kind != "hover" || await revealsControls(action));
                 if (!performed) {
-                    discardFrame();
+                    if (happened) {
+                        uselessHovers++;
+                        await takeScreenshot();
+                    } else {
+                        discardFrame();
+                    }
                     if ("target" in action)
                         unusable.add(useOf(["drag", "doubleClick", "rightClick", "hover"].includes(action.kind) ? action.kind as "drag" | Gesture["kind"] : "use", action.target));
                 }
@@ -442,6 +453,9 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     }
 
     function toScreen({ controls, handles = [], gestures = [] }: Reading): Screen {
+        if (uselessHovers >= maxUselessHovers)
+            gestures = gestures.filter(({ kind }) => kind != "hover");
+
         return { controls, handles, gestures, url: monitor.latest!.url, downloads, steps: trace.steps };
     }
 

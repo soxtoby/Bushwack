@@ -8,6 +8,9 @@ import { isAccepted, latestDownload } from "./files.js";
 import type { Discovery } from "./monitor.js";
 import type { Scenario } from "./scenario.js";
 
+/** How many places that look the same can reveal nothing when hovered over before the rest are left alone. */
+const maxTriesPerLook = 3;
+
 export interface Options {
     runs?: number;
     seed?: number;
@@ -79,7 +82,7 @@ export function explorer(options: Exploration) {
     type Input = typeof choice extends fc.Arbitrary<infer T> ? T : never;
     let tried = new Set<string>();
     let looks = new WeakMap<object, string>();
-    let uselessLooks = new Set<string>();
+    let uselessPlaces = new Map<string, Set<string>>();
     return {
         discovery,
         locators: [...exclude, ...inputs.map(([locator]) => locator), ...targetedChoices.map(({ target }) => target)],
@@ -100,7 +103,7 @@ export function explorer(options: Exploration) {
                     : { key: "use", target: control.target, act: () => use(control, input) }),
                 ...handles.filter(handle => !isExcluded(handle)).map(handle =>
                     ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) })),
-                ...gestures.filter(gesture => !isExcluded(gesture) && !uselessLooks.has(gesture.look!)).map(gesture =>
+                ...gestures.filter(gesture => !isExcluded(gesture) && !isUseless(gesture)).map(gesture =>
                     ({ key: gesture.kind, target: gesture.target, act: () => makeGesture(gesture) }))
             ].map(option => ({ ...option, key: screen + option.key + JSON.stringify(option.target) }));
             if (!options.length)
@@ -119,13 +122,18 @@ export function explorer(options: Exploration) {
         hasRevealed({ controls, downloads: downloaded }: Screen) {
             return usableControls(controls, downloaded).some(control => control.revealed);
         },
-        /** Controls are often hidden for other reasons, such as being in a closed menu, so whatever looks like this is not hovered over again. */
-        giveUpOn(action: object) {
+        /** Controls are often hidden for other reasons, such as being in a closed menu, so a place is not hovered over again, and neither is anything that looks like it after a few tries. */
+        giveUpOn(action: { target: Locator }) {
             let look = looks.get(action);
             if (look)
-                uselessLooks.add(look);
+                uselessPlaces.set(look, (uselessPlaces.get(look) ?? new Set()).add(JSON.stringify(action.target)));
         }
     };
+
+    function isUseless({ target, look = "" }: Gesture) {
+        let places = uselessPlaces.get(look);
+        return !!places && (places.size >= maxTriesPerLook || places.has(JSON.stringify(target)));
+    }
 
     function usableControls(controls: readonly Control[], downloaded: readonly Download[]) {
         return controls.map(control => ({ ...control, files: filesFor(control, downloaded) })).filter(control => !isExcluded(control)

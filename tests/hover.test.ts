@@ -100,21 +100,39 @@ describe("exploration", () => {
         await expect(sut.replay(JSON.parse(JSON.stringify(failure.trace.steps)))).rejects.toThrow("Keeps mint");
     }, 30000);
 
-    test("leaves out hovers that reveal nothing, and tries each kind of place only once", async () => {
-        let texts: string[] = [];
-        let sut = browser({ driver, url: url + "menus", rules: [rule("Records", always(({ text }) => !!texts.push(text)))] });
+    test("tries only a few places that look the same if they reveal nothing, on top of the steps it was asked for", async () => {
+        let sut = browser({ driver, url: url + "menus" });
 
         let result = await sut.explore({ steps: 12, runs: 2, seed: 1 });
 
-        expect(result.runs.flatMap(({ steps }) => steps)).toEqual(Array(24).fill(click(button("Refresh"))));
-        expect(texts.filter(text => text.includes("Mouse was here"))).not.toEqual([]);
-        expect(texts.filter(text => text.match(/Mouse was here/g)?.length! > 1)).toEqual([]);
+        let steps = result.runs.flatMap(run => run.steps);
+        let hovers = steps.filter(step => step.kind == "hover");
+        expect(steps.filter(step => step.kind == "click")).toEqual(Array(24).fill(click(button("Refresh"))));
+        expect(hovers.length).toBeWithin(1, 4);
+        expect(new Set(hovers.map(step => JSON.stringify(step))).size).toBe(hovers.length);
     });
+
+    test("replays a failure that takes a hover which revealed nothing", async () => {
+        let sut = browser({ driver, url: url + "menus?armed", rules: [rule("Refreshes", always(({ text }) => !text.includes("Broken")))] });
+
+        let failure = await capture(sut.explore({ steps: 12, seed: 1 }));
+
+        expect(failure.trace.steps).toEqual([hover(expect.anything()), click(button("Refresh"))]);
+        await expect(sut.replay(JSON.parse(JSON.stringify(failure.trace.steps)))).rejects.toThrow("Refreshes");
+    }, 30000);
+
+    for (let difference of ["attribute", "control"]) {
+        test("finds the one row among many alike that differs by its " + difference, async () => {
+            let steps = await explore("odd-" + difference, { steps: 12 });
+
+            expect(steps).toContainEqual(click(button("Resolve")));
+        }, 15000);
+    }
 
     test("leaves alone what is excluded", async () => {
         let steps = await explore("mixed", { steps: 6, exclude: [button("Remove")] });
 
-        expect(steps).toEqual(Array(6).fill(click(button("Refresh"))));
+        expect(steps.filter(step => step.kind != "hover")).toEqual(Array(6).fill(click(button("Refresh"))));
     });
 
     test("does not hover on a touch screen", async () => {
@@ -123,9 +141,9 @@ describe("exploration", () => {
         expect(result.runs[0]!.steps).toEqual(Array(5).fill(click(button("Refresh"))));
     });
 
-    async function explore(way: string, options: Exploration): Promise<readonly Step[]> {
+    async function explore(way: string, options: Exploration): Promise<Step[]> {
         let result = await browser({ driver, url: url + way, timeoutMs: 1000 }).explore({ seed: 1, ...options });
-        return result.runs[0]!.steps;
+        return [...result.runs[0]!.steps];
     }
 });
 
@@ -134,11 +152,11 @@ function labelsOf(trace: Trace) {
 }
 
 function serve(request: Request) {
-    let way = new URL(request.url).pathname.slice(1);
-    return new Response(pageFor(way), { headers: { "content-type": "text/html" } });
+    let { pathname, search } = new URL(request.url);
+    return new Response(pageFor(pathname.slice(1), search), { headers: { "content-type": "text/html" } });
 }
 
-function pageFor(way: string) {
+function pageFor(way: string, search: string) {
     let styles: Record<string, string> = {
         display: "li button { display: none } li:hover button { display: inline }",
         visibility: "li button { visibility: hidden } li:hover button { visibility: visible }",
@@ -151,14 +169,27 @@ function pageFor(way: string) {
         disabled: "p { display: none } button:hover + p { display: block }"
     };
     if (way == "menus")
-        return `<!doctype html><link rel="icon" href="data:,"><style>.closed button { display: none }</style><button>Refresh</button>
-            ${["limes", "mint", "rum", "gin"].map(item => `<div onmouseenter="this.firstElementChild.textContent='Mouse was here'">${item} <i></i><div class="closed"><button>Remove</button></div></div>`).join("")}`;
+        return `<!doctype html><link rel="icon" href="data:,"><style>.closed button { display: none }</style>
+            <button onclick="if (window.armed) this.after('Broken')">Refresh</button>
+            ${["limes", "mint", "rum", "gin", "ice", "salt"].map(item => `<div ${search && `onmouseenter="armed = true"`}>${item} <div class="closed"><button>Remove</button></div></div>`).join("")}`;
+
+    if (way.startsWith("odd-"))
+        return oddPage(way);
 
     return `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><style>li { padding: 8px } ${styles[way] ?? ""}</style>
         ${way == "disabled" ? "<button disabled>Order</button><p>Choose a drink first</p>" : `<ul>${["limes", "mint"].map(item => row(item, way)).join("")}</ul>`}
         ${way == "mixed" ? "<button>Refresh</button>" : ""}
         <output></output>
         ${way == "script" ? markHovered : ""}`;
+}
+
+/** One of forty rows can do something that the others cannot, but is built the same. */
+function oddPage(way: string) {
+    let isOdd = (index: number) => index == 22;
+    return `<!doctype html><link rel="icon" href="data:,">
+        <style>li button { display: none } ${way == "odd-attribute" ? "li[data-status=conflict]:hover button" : "li:hover button"} { display: inline }</style>
+        <ul>${Array.from({ length: 40 }, (_, index) => `<li data-id="${index}" data-status="${way == "odd-attribute" && isOdd(index) ? "conflict" : "clean"}">Item ${index}
+            <button>${way == "odd-attribute" || isOdd(index) ? "Resolve" : "Open"}</button></li>`).join("")}</ul>`;
 }
 
 /** Goes by pointer events, as React Aria does. */

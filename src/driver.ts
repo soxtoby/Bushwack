@@ -38,7 +38,7 @@ export interface Gesture {
     kind: "doubleClick" | "rightClick" | "hover";
     target: Locator;
     matches: number[];
-    /** For a hover, describes how the controls hidden there are built into the page, which is the same for every row of a list. */
+    /** For a hover, describes how the controls hidden there are built into the page, which is usually the same for every row of a list. */
     look?: string;
 }
 
