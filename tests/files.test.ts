@@ -74,7 +74,8 @@ describe("chooseFile", () => {
 });
 
 describe("expectDownload", () => {
-    let sut = browser({ driver, url, timeoutMs: 1000 });
+    // On a busy machine, Chrome can take seconds to finish a file after receiving all of it, so these need the full time.
+    let sut = browser({ driver, url });
 
     test("waits for a file the page makes, and checks what is in it", async () => {
         let hasDrinks = async (backup: File, count: number): Promise<Verdict> => {
