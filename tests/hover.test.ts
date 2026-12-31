@@ -112,6 +112,12 @@ describe("exploration", () => {
         expect(new Set(hovers.map(step => JSON.stringify(step))).size).toBe(hovers.length);
     });
 
+    test("uses what a hover in the setup adds to the page", async () => {
+        let result = await browser({ driver, url: url + "absence" }).explore({ steps: 1, runs: 8, seed: 1, setup: [hover(mint)] });
+
+        expect(result.runs.map(({ steps }) => steps)).toEqual(Array(8).fill([hover(mint), click(button("Remove"))]));
+    });
+
     test("replays a failure that takes a hover which revealed nothing", async () => {
         let sut = browser({ driver, url: url + "menus?armed", rules: [rule("Refreshes", always(({ text }) => !text.includes("Broken")))] });
 
@@ -180,7 +186,8 @@ function pageFor(way: string, search: string) {
         ${way == "disabled" ? "<button disabled>Order</button><p>Choose a drink first</p>" : `<ul>${["limes", "mint"].map(item => row(item, way)).join("")}</ul>`}
         ${way == "mixed" ? "<button>Refresh</button>" : ""}
         <output></output>
-        ${way == "script" ? markHovered : ""}`;
+        ${way == "script" ? markHovered : way == "absence" ? addWhileHovered : ""}
+        ${way == "absence" ? "<button>Refresh</button>" : ""}`;
 }
 
 /** One of forty rows can do something that the others cannot, but is built the same. */
@@ -197,6 +204,16 @@ let markHovered = `<script>
     for (let row of document.querySelectorAll("li")) {
         row.onpointerenter = event => event.pointerType == "mouse" && (row.dataset.hovered = "");
         row.onpointerleave = () => delete row.dataset.hovered;
+    }
+</script>`;
+
+/** Leaves no sign of the buttons in the page, as a component that only renders them while hovered does. */
+let addWhileHovered = `<script>
+    for (let row of document.querySelectorAll("li")) {
+        let remove = row.querySelector("button");
+        remove.remove();
+        row.onpointerenter = () => row.append(remove);
+        row.onpointerleave = () => remove.remove();
     }
 </script>`;
 

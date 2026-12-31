@@ -423,7 +423,13 @@ expect(runs.some(run => run.endedEarly)).toBe(false);
 
 With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
-Some controls only show while the mouse is over the row or card they're in. When Bushwack finds a usable control that is hidden, it hovers over what surrounds it, and if something shows, uses that next. A hover that reveals nothing stays in the recorded steps, because it can still affect the app, but doesn't count towards `steps`. After a few of those, places that look the same are left alone. Controls that aren't on the page at all until the mouse is over something aren't found this way, so reach those with `hover` in `setup`. Nothing is hovered over on a touch screen.
+Some controls only show while the mouse is over the row or card they're in. When Bushwack finds a usable control that is hidden, it hovers over what surrounds it, and if something shows, uses that next. A hover that reveals nothing stays in the recorded steps, because it can still affect the app, but doesn't count towards `steps`. After a few of those, places that look the same are left alone. Nothing is hovered over on a touch screen.
+
+Some apps only add a control to the page once the mouse is over a row. Nothing shows that it will appear, and trying every row would slow exploration down, so it isn't found this way. Hover over the row in `setup`, and the walk starts with what that adds:
+
+```ts
+await ui.explore({ setup: [hover(testId("limes"))] });
+```
 
 Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
 
