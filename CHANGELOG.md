@@ -6,6 +6,8 @@
 
 - `rightClick(target)` step that clicks with the right mouse button, such as to open a context menu.
 - `doubleClick(target)` step that clicks twice, so the page gets a `dblclick` after the two clicks.
+- `holding(keys, action)` holds down keys such as `"Control"` during a click or key press, for multiple selection and shortcuts.
+- `press` takes the function keys, `"Insert"` and `"ContextMenu"`.
 - `rightClicks` and `doubleClicks` options for `explore` to also right-click and double-click things, either those you give it or the ones it finds.
 
 ## v0.1.2

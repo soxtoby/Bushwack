@@ -1,4 +1,4 @@
-import type { Action, FileSource, Locator, Offset, Step } from "./api.js";
+import type { Action, FileSource, Locator, Modifier, Offset, Step } from "./api.js";
 import { describeFileName } from "./files.js";
 
 /** Names a step for people. What follows a dot is left out of short lists because it can be long or private. */
@@ -22,13 +22,26 @@ export function describe(step: Step): string {
 function describeAction(action: Action) {
     let target = describeLocator(action.target);
     switch (action.kind) {
-        case "click": return "Click " + target;
-        case "doubleClick": return "Double-click " + target;
-        case "rightClick": return "Right-click " + target;
+        case "click": return describeClick("click", action.modifiers) + " " + target;
+        case "doubleClick": return describeClick("double-click", action.modifiers) + " " + target;
+        case "rightClick": return describeClick("right-click", action.modifiers) + " " + target;
+        case "press": return withDetail("Press " + target, [...describeKeys(action.modifiers), action.value].join("+"));
         case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
         case "drag": return "Drag " + target + " " + describePlace(action.to);
-        default: return withDetail(action.kind[0]!.toUpperCase() + action.kind.slice(1) + " " + target, action.value);
+        default: return withDetail(capitalize(action.kind) + " " + target, action.value);
     }
+}
+
+function describeClick(click: string, modifiers: Modifier[] | undefined) {
+    return modifiers?.length ? describeKeys(modifiers).join("+") + "-" + click : capitalize(click);
+}
+
+function describeKeys(modifiers: Modifier[] = []) {
+    return modifiers.map(modifier => modifier == "Control" ? "Ctrl" : modifier);
+}
+
+function capitalize(words: string) {
+    return words[0]!.toUpperCase() + words.slice(1);
 }
 
 function withDetail(summary: string, detail: string | undefined) {

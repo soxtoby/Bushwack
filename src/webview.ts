@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Action, Diagnostic, FileSource, Navigation, NetworkChange } from "./api.js";
 import { collectDownloads, type Downloads } from "./downloads.js";
 import type { Observation, Reading, Session, Setup, Trigger, Watch } from "./driver.js";
+import { holdKeys, pressKey } from "./keyboard.js";
 import { controlNetwork, type Network, type NetworkRules } from "./network.js";
 import { doublePress, drag, press, untilTapsAreSeparate, type Point } from "./pointer.js";
 
@@ -553,18 +554,18 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
         return null;
 
     if (action.kind == "choose")
-        return { ...target, shortfall: await chooseFiles(view, action.files, () => press(view, target, touch)) };
+        return { ...target, shortfall: await chooseFiles(view, action.files, () => press(view, target, { touch })) };
 
     if (action.kind == "click")
-        await press(view, target, touch);
+        await holdKeys(view, action.modifiers, modifiers => press(view, target, { touch, modifiers }));
     else if (action.kind == "doubleClick")
-        await doublePress(view, target, touch);
+        await holdKeys(view, action.modifiers, modifiers => doublePress(view, target, { touch, modifiers }));
     else if (action.kind == "rightClick")
-        await view.click(target.x, target.y, { button: "right" });
+        await holdKeys(view, action.modifiers, modifiers => view.click(target.x, target.y, { button: "right", modifiers }));
     else if (action.kind == "drag")
         await drag(view, target, target.end!, { touch, native: target.native });
     else if (action.kind == "press")
-        await view.press(action.value);
+        await pressKey(view, action.value, action.modifiers);
     else if (action.kind == "fill") {
         if (action.value)
             await view.type(action.value);

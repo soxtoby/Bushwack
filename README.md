@@ -140,6 +140,7 @@ An action needs exactly one visible match. Use `within` when there are several, 
 | `rightClick(target)` | Clicks with the right mouse button, such as to open a context menu. Fails on a touch screen |
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
+| `holding("Control", click(target))` | [Holds keys down](#hold-keys-down) during a click of any kind or a key press |
 | `select(target, value)` | Chooses an option by its value |
 | `drag(target, otherTarget)` | Drags to the middle of another element |
 | `drag(target, { x: 0, y: 80 })` | Drags by a distance in pixels, stopping at the edge of the screen |
@@ -157,6 +158,23 @@ An action needs exactly one visible match. Use `within` when there are several, 
 `reload`, `back` and `open` keep cookies and stored data, so you can check what survives. These and the network steps wait for the page to finish changing and for its requests to end first. Expectations after a new page opens are only met by that page.
 
 The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
+
+### Hold keys down
+
+Wrap a click or a key press in `holding` to select several things or use a shortcut:
+
+```ts
+await ui.run([
+    click(text("Limes")),
+    holding("Shift", click(text("Mint"))),
+    holding("Control", press(field("Note"), "Enter")),
+    holding(["Control", "Shift"], press(field("Note"), "z"))
+]);
+```
+
+The keys to hold are `"Control"`, `"Alt"`, `"Shift"` and `"Meta"`. `press` takes a character or the name of a key, such as `"Escape"`, `"ArrowDown"`, `"F10"` or `"ContextMenu"`.
+
+To a rule, an action with keys held down is a different one. `after(click(row), ...)` ignores a Ctrl-click, just as it ignores double-clicks and right-clicks.
 
 ### Wait for something the page doesn't show
 

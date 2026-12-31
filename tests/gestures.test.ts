@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
-    after, always, browser, button, click, doubleClick, eventually, type Exploration, expectVisible, noPageErrors, rightClick, role, rule, type Step, testId, text, visible
+    after, always, browser, button, click, doubleClick, eventually, expectState, type Exploration, expectVisible, field, fill, hasValue, holding, noPageErrors, press, rightClick, role, rule,
+    type Step, testId, text, type Trace, visible, within
 } from "bushwack";
 import { webview } from "bushwack/bun";
 import { capture } from "./capture.js";
@@ -68,6 +69,79 @@ describe("doubleClick", () => {
     });
 });
 
+describe("holding", () => {
+    let note = field("Note");
+    let keys = testId("keys");
+    let pressed = (events: string) => expectState({ kind: "visible", target: within(keys, text(events)) });
+
+    for (let [label, screen] of [["mouse", driver], ["touch", phone]] as const) {
+        test("holds keys down during clicks, by " + label, async () => {
+            let sut = browser({ driver: screen, url: url + "keys" });
+
+            let result = await sut.run([
+                holding(["Shift", "Control"], click(archive)), holding("Alt", doubleClick(archive)), click(archive),
+                pressed("Control Control+Shift Control+Shift+click Alt Alt+click Alt+click Alt+dblclick click")
+            ]);
+
+            expect(labelsOf(result.runs[0]!)).toEqual(["Ctrl+Shift-click Archive", "Alt-double-click Archive", "Click Archive"]);
+        });
+    }
+
+    test("holds keys down during a right-click", async () => {
+        let sut = browser({ driver, url: url + "keys" });
+
+        let result = await sut.run([holding("Shift", rightClick(archive)), pressed("Shift Shift+contextmenu")]);
+
+        expect(labelsOf(result.runs[0]!)).toEqual(["Shift-right-click Archive"]);
+    });
+
+    test("presses shortcuts without typing their character", async () => {
+        let sut = browser({ driver, url: url + "keys" });
+
+        let result = await sut.run([
+            fill(note, "Two limes"), holding("Control", press(note, "Enter")), expectState(hasValue(note, "Two limes")),
+            holding("Control", press(note, "z")), expectState(hasValue(note, "")),
+            holding(["Control", "Shift"], press(note, "z")), expectState(hasValue(note, "Two limes")),
+            pressed("Control Control+Enter Control Control+z Control Control+Shift Control+Shift+Z")
+        ]);
+
+        expect(labelsOf(result.runs[0]!)).toEqual(["Fill Note · Two limes", "Press Note · Ctrl+Enter", "Press Note · Ctrl+z", "Press Note · Ctrl+Shift+z"]);
+    });
+
+    test("types what Shift makes of a key", async () => {
+        let sut = browser({ driver, url: url + "keys" });
+
+        await sut.run([
+            holding("Shift", press(note, "a")), holding("Shift", press(note, ",")), holding("Shift", press(note, "?")), holding("Shift", press(note, "Enter")), press(note, "b"),
+            expectState(hasValue(note, "A<?\nb"))
+        ]);
+    });
+
+    test("opens a context menu from the keyboard", async () => {
+        let sut = browser({ driver, url });
+
+        await sut.run([holding("Shift", press(archive, "F10")), expectVisible(text("Menu for Archive"))]);
+        await sut.run([press(archive, "ContextMenu"), expectVisible(text("Menu for Archive"))]);
+    });
+
+    test("is a different action to a rule from the one without keys", async () => {
+        let sent = eventually(visible(keys)).within(1000);
+        let sut = browser({ driver, url: url + "keys", rules: [
+            rule("Enter", after(press(note, "Enter"), sent)), rule("Ctrl+Enter", after(holding("Control", press(note, "Enter")), sent)),
+            rule("Click", after(click(archive), sent)), rule("Ctrl+Shift-click", after(holding(["Shift", "Control"], click(archive)), sent))
+        ] });
+
+        let result = await sut.run([holding("Control", press(note, "Enter")), holding("Control", holding("Shift", click(archive)))]);
+
+        expect(result.runs[0]!.hits).toEqual({ "Enter": 0, "Ctrl+Enter": 1, "Click": 0, "Ctrl+Shift-click": 1 });
+    });
+
+    test("rejects actions and keys that it cannot hold", () => {
+        expect(() => holding("Control", fill(note, "Limes"))).toThrow("Expected a click or a key press");
+        expect(() => holding("Ctrl" as "Control", click(archive))).toThrow("Expected keys to hold to be Control, Alt, Shift, Meta");
+    });
+});
+
 describe("exploration", () => {
     test("only clicks unless told to do more", async () => {
         let steps = await explore({ steps: 10 });
@@ -129,12 +203,16 @@ function kindsOf(steps: readonly Step[]) {
     return new Set(steps.map(step => step.kind));
 }
 
+function labelsOf(trace: Trace) {
+    return trace.frames.map(frame => frame.label).filter(label => !/^(Open|Expect) /.test(label));
+}
+
 function targetsOf(steps: readonly Step[], kind: Step["kind"]) {
     return new Set(steps.flatMap(step => step.kind == kind && "target" in step ? [step.target.options?.name ?? step.target.value] : []));
 }
 
-function serve() {
-    return new Response(page, { headers: { "content-type": "text/html" } });
+function serve(request: Request) {
+    return new Response(new URL(request.url).pathname == "/keys" ? keysPage : page, { headers: { "content-type": "text/html" } });
 }
 
 /** Only answers events that come from a real mouse or keyboard. */
@@ -162,5 +240,21 @@ let page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="
             addEventListener(type, event => {
                 clicks.push(type + " " + event.detail);
                 document.querySelector("#clicks").textContent = clicks.join(", ");
+            });
+    </script>`;
+
+/** Shows everything that happened, with the keys that the page saw held each time. */
+let keysPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">
+    <label>Note <textarea></textarea></label> <button>Archive</button> <p data-testid="keys"><span></span></p>
+    <script>
+        let events = [];
+        for (let type of ["keydown", "click", "dblclick", "contextmenu"])
+            addEventListener(type, event => {
+                if (type == "contextmenu")
+                    event.preventDefault();
+
+                let held = ["Control", "Alt", "Shift", "Meta"].filter(key => event.getModifierState(key));
+                events.push([...new Set([...held, event.key ?? type])].join("+"));
+                document.querySelector("span").textContent = events.join(" ");
             });
     </script>`;

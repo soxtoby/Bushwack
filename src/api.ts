@@ -29,10 +29,13 @@ export let within = (scope: Locator, target: Locator): Locator => ({ ...target, 
 export let nth = (target: Locator, index: number): Locator => ({ ...target, nth: index });
 
 export type Action =
-    | { kind: "click" | "doubleClick" | "rightClick"; target: Locator }
-    | { kind: "fill" | "press" | "select"; target: Locator; value: string }
+    | { kind: "click" | "doubleClick" | "rightClick"; target: Locator; modifiers?: Modifier[] }
+    | { kind: "press"; target: Locator; value: string; modifiers?: Modifier[] }
+    | { kind: "fill" | "select"; target: Locator; value: string }
     | { kind: "choose"; target: Locator; files: FileSource[] }
     | { kind: "drag"; target: Locator; to: Locator | Offset };
+
+export type Modifier = "Control" | "Alt" | "Shift" | "Meta";
 
 /** A distance in CSS pixels. */
 export interface Offset {
@@ -79,6 +82,18 @@ export let rightClick = (target: Locator): Action => ({ kind: "rightClick", targ
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
+/** Holds keys down during a click of any kind or a key press. */
+export let holding = (modifiers: Modifier | readonly Modifier[], action: Action): Action => {
+    if (action.kind != "click" && action.kind != "doubleClick" && action.kind != "rightClick" && action.kind != "press")
+        throw new TypeError("Expected a click or a key press to hold keys during, not " + JSON.stringify(action.kind));
+
+    let held = [...action.modifiers ?? [], ...[modifiers].flat() as Modifier[]];
+    let unknown = held.find(modifier => !modifierKeys.includes(modifier));
+    if (unknown)
+        throw new TypeError("Expected keys to hold to be " + modifierKeys.join(", ") + ", not " + JSON.stringify(unknown));
+
+    return { ...action, modifiers: modifierKeys.filter(modifier => held.includes(modifier)) };
+};
 /** Drags from the center of the target to the center of another element, or by an offset that ends inside the visible part of the page. */
 export let drag = (target: Locator, to: Locator | Offset): Action => ({ kind: "drag", target, to });
 /** Chooses files in a file field, or in the file chooser that the target opens. A string is a path. */
@@ -123,6 +138,9 @@ export let expectPage = <A = undefined>(description: string, check: (argument: A
 /** Waits for the page to download a file. Each download meets one expectation. The check runs in the page, so like `expectPage` it cannot capture local variables. */
 export let expectDownload = <A = undefined>(fileName: string | RegExp, check?: (file: File, argument: A) => Verdict | Promise<Verdict>, argument?: A): Step =>
     ({ kind: "expectDownload", name: toFileName(fileName), check: check?.toString(), argument });
+
+/** In this order, the same keys always make the same step. */
+const modifierKeys: Modifier[] = ["Control", "Alt", "Shift", "Meta"];
 
 export interface State {
     url: string;

@@ -276,9 +276,11 @@ function intern<T>(list: T[], keys: Map<string, number>, indices: Map<T, number>
     indices.set(item, index);
 }
 
-/** Which element an action used is known from what matched, so only the rest is compared. */
+/** Which element an action used is known from what matched, so only the rest is compared. An action with keys held down is not the plain one. */
 function hasDetails(action: Action, { target, ...details }: Action) {
-    return Object.entries(details).every(([key, value]) => JSON.stringify(value) == JSON.stringify(action[key as keyof Action]));
+    let heldKeys = "modifiers" in action ? action.modifiers : undefined;
+    return Object.entries({ modifiers: undefined, ...details }).every(([key, value]) =>
+        JSON.stringify(value) == JSON.stringify(key == "modifiers" ? heldKeys : action[key as keyof Action]));
 }
 
 function explain(verdict: Verdict, detail: string) {

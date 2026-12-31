@@ -1,26 +1,34 @@
 import type { WebView } from "bun";
+import type { Modifier } from "./api.js";
+import { toBits } from "./keyboard.js";
 
 export interface Point {
     x: number;
     y: number;
 }
 
+export interface PressOptions {
+    touch: boolean;
+    modifiers?: Modifier[];
+    clickCount?: 1 | 2;
+}
+
 let lastTapMs = 0;
 
-export async function press(view: WebView, point: Point, touch: boolean, clickCount: 1 | 2 = 1) {
+export async function press(view: WebView, point: Point, { touch, modifiers = [], clickCount = 1 }: PressOptions) {
     if (touch) {
-        await touchTo(view, "touchStart", point);
-        await touchTo(view, "touchEnd");
+        await touchTo(view, "touchStart", point, modifiers);
+        await touchTo(view, "touchEnd", undefined, modifiers);
         lastTapMs = Date.now();
     } else {
-        await view.click(point.x, point.y, { clickCount });
+        await view.click(point.x, point.y, { clickCount, modifiers });
     }
 }
 
 /** Chrome counts taps by itself, but has to be told that a click of the mouse is the second one. */
-export async function doublePress(view: WebView, point: Point, touch: boolean) {
-    await press(view, point, touch);
-    await press(view, point, touch, 2);
+export async function doublePress(view: WebView, point: Point, options: PressOptions) {
+    await press(view, point, options);
+    await press(view, point, { ...options, clickCount: 2 });
 }
 
 /** Chrome counts taps in the same place until it has seen none for a while, so an earlier one would make the first of a pair the second. */
@@ -86,8 +94,8 @@ function pathBetween(start: Point, end: Point) {
     }));
 }
 
-function touchTo(view: WebView, type: string, point?: Point) {
-    return view.cdp("Input.dispatchTouchEvent", { type, touchPoints: point ? [point] : [] });
+function touchTo(view: WebView, type: string, point?: Point, modifiers: Modifier[] = []) {
+    return view.cdp("Input.dispatchTouchEvent", { type, touchPoints: point ? [point] : [], modifiers: toBits(modifiers) });
 }
 
 /** Lets the page react to a movement before the next one. A page that navigates away has no more frames. */
