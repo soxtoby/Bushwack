@@ -229,7 +229,7 @@ export class Monitor {
         for (let { name: ruleName, formula } of this.rules) {
             if (formula.kind == "after" && formula.action.kind == action.kind
                 && trigger.matches.includes(this.locatorIndices.get(formula.action.target)!)
-                && (formula.action.kind == "click" || action.kind != "click" && formula.action.value == action.value))
+                && hasDetails(action, formula.action))
                 this.start(ruleName, formula.then, trigger.timeMs);
         }
     }
@@ -271,6 +271,11 @@ function intern<T>(list: T[], keys: Map<string, number>, indices: Map<T, number>
         keys.set(key, index);
     }
     indices.set(item, index);
+}
+
+/** Which element an action used is known from what matched, so only the rest is compared. */
+function hasDetails(action: Action, { target, ...details }: Action) {
+    return Object.entries(details).every(([key, value]) => JSON.stringify(value) == JSON.stringify(action[key as keyof Action]));
 }
 
 function explain(verdict: Verdict, detail: string) {

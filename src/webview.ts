@@ -1,6 +1,7 @@
 import { WebView } from "bun";
 import { join } from "node:path";
-import type { Action, Diagnostic, Navigation } from "./api.js";
+import type { Action, Diagnostic, FileSource, Navigation } from "./api.js";
+import { collectDownloads, type Downloads } from "./downloads.js";
 import type { Control, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
@@ -33,6 +34,9 @@ export function createTab(args: readonly string[]): Tab {
     let pending = new Set<string>();
     let requestUrls = new Map<string, string>();
     let view: WebView | undefined;
+    let downloads: Downloads;
+    /** Whether the page has opened a file chooser since the last reading. */
+    let openedFileChooser = false;
     let left: Promise<boolean> | undefined;
     let documentScripts = new Map<"watch" | "beforeLoad", { source: string; identifier: string }>();
     let blockedKey: string | undefined;
@@ -45,6 +49,7 @@ export function createTab(args: readonly string[]): Tab {
         async open(url, watch, allowedOrigins, setup, screen) {
             if (view && !await left) {
                 view.close();
+                downloads.close();
                 view = undefined;
             }
             let reused = !!view;
@@ -54,6 +59,8 @@ export function createTab(args: readonly string[]): Tab {
             observations = [];
             pending.clear();
             requestUrls.clear();
+            downloads.clear();
+            openedFileChooser = false;
 
             pageOrigin = new URL(url).origin;
             let origins = [pageOrigin, ...allowedOrigins];
@@ -79,13 +86,17 @@ export function createTab(args: readonly string[]): Tab {
                 throw new Error("Could not open " + url + ": " + errorText);
         },
         async read(discover) {
-            let page = await view!.evaluate<{ controls: Control[]; animating: boolean; loading: boolean } | null>("window.bushwack.read(" + discover + ")");
+            // The page can open one while this waits for it, which the next reading then reports.
+            let opened = openedFileChooser;
+            openedFileChooser = false;
+            let page = await view!.evaluate<{ controls: Control[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${opened})`);
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
+                downloads: downloads.take(),
                 controls: page?.controls ?? [],
                 animating: !!page?.animating,
-                pending: page == null || page.loading || pending.size > 0 || view!.loading
+                pending: page == null || page.loading || pending.size > 0 || downloads.pending || view!.loading
             };
         },
         perform: (action, waitMs) => "target" in action ? perform(view!, action, waitMs, !!currentScreen?.touch) : navigate(view!, action, waitMs, arrivals),
@@ -107,6 +118,8 @@ export function createTab(args: readonly string[]): Tab {
         },
         async close() {
             view?.close();
+            if (view)
+                downloads.close();
         }
     };
 
@@ -127,6 +140,9 @@ export function createTab(args: readonly string[]): Tab {
         await newView.navigate("about:blank");
         await newView.cdp("Runtime.enable");
         await newView.cdp("Network.enable");
+        // With no window to show a file chooser in, Chrome reports it here and tells the page that the user canceled it.
+        await newView.cdp("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
+        downloads = await collectDownloads(newView);
         await newView.cdp("Runtime.addBinding", { name: "bushwackObserve" });
         // Chrome reuses the compiled script between pages as long as its source stays the same, so what a run watches is added separately.
         await newView.cdp("Page.addScriptToEvaluateOnNewDocument", {
@@ -160,6 +176,7 @@ export function createTab(args: readonly string[]): Tab {
             if ((event as MessageEvent).data.type == "beforeunload")
                 await events.cdp("Page.handleJavaScriptDialog", { accept: true });
         });
+        events.addEventListener("Page.fileChooserOpened", () => openedFileChooser = true);
         events.addEventListener("Network.requestWillBeSent", event => {
             let { type, requestId, request } = (event as MessageEvent).data;
             requestUrls.set(requestId, request.url);
@@ -440,7 +457,7 @@ function isWithinDocument(currentUrl: string, nextUrl: string) {
 
 async function perform(view: WebView, action: Action, waitMs: number, touch: boolean) {
     let deadlineMs = Date.now() + waitMs;
-    let target: { x: number; y: number; timeMs: number; matches: number[] } | null = null;
+    let target: Trigger & Point | null = null;
     do {
         try {
             target = await view.evaluate("window.bushwack.prepare(" + JSON.stringify(action) + ")");
@@ -456,8 +473,11 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
     if (!target)
         return null;
 
+    if (action.kind == "choose")
+        return { ...target, shortfall: await chooseFiles(view, action.files, () => press(view, target, touch)) };
+
     if (action.kind == "click")
-        await (touch ? tap(view, target) : view.click(target.x, target.y));
+        await press(view, target, touch);
     else if (action.kind == "press")
         await view.press(action.value);
     else if (action.kind == "fill") {
@@ -469,7 +489,44 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
     return target;
 }
 
-async function tap(view: WebView, { x, y }: { x: number; y: number }) {
+interface Point {
+    x: number;
+    y: number;
+}
+
+/** Sets the files of the field being acted on, or presses a button that opens a file chooser. Returns why not, if none opens. */
+async function chooseFiles(view: WebView, sources: FileSource[], pressButton: () => Promise<void>) {
+    let files = sources.flatMap(source => "path" in source ? [source.path] : []);
+    let { result: { objectId } } = await view.cdp<{ result: { objectId?: string } }>("Runtime.evaluate", { expression: "window.bushwack.fileInput" });
+    if (objectId) {
+        await view.cdp("DOM.setFileInputFiles", { files, objectId });
+        return;
+    }
+
+    let backendNodeId: number | undefined;
+    let onOpened = (event: Event) => backendNodeId = (event as MessageEvent).data.backendNodeId;
+    view.addEventListener("Page.fileChooserOpened", onOpened);
+    try {
+        await view.cdp("Page.setInterceptFileChooserDialog", { enabled: true, cancel: false });
+        await pressButton();
+        let deadlineMs = Date.now() + 1000;
+        while (backendNodeId == null && Date.now() < deadlineMs)
+            await Bun.sleep(4);
+
+        if (backendNodeId == null)
+            return "No file chooser opened";
+
+        await view.cdp("DOM.setFileInputFiles", { files, backendNodeId });
+    } finally {
+        view.removeEventListener("Page.fileChooserOpened", onOpened);
+        await view.cdp("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
+    }
+}
+
+async function press(view: WebView, { x, y }: Point, touch: boolean) {
+    if (!touch)
+        return view.click(x, y);
+
     await view.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await view.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }

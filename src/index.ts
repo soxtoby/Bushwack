@@ -1,8 +1,11 @@
 import * as fc from "fast-check";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Expectation, Locator, Navigation, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
-import type { Control, Driver, Reading, Session } from "./driver.js";
-import { explorer, type Exploration, type Options } from "./explore.js";
+import type { Action, Download, DownloadExpectation, Expectation, Locator, Navigation, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
+import { describe } from "./describe.js";
+import type { Driver, Reading, Session } from "./driver.js";
+import { explorer, type Exploration, type Options, type Screen } from "./explore.js";
+import { createFiles, describeFileName, hasName } from "./files.js";
 import { Monitor, Violation } from "./monitor.js";
 import { callInPage, limitInPage, toSource, type PageScript } from "./page.js";
 import { Failure, save, type Frame, type Report, type Result, type Trace } from "./report.js";
@@ -30,7 +33,7 @@ export interface Config {
     timeoutMs?: number;
 }
 
-type Choose = (controls: Control[], url: string) => Action | Navigation | undefined;
+type Choose = (screen: Screen) => Action | Navigation | undefined;
 
 export function browser(config: Config) {
     if (!["http:", "https:"].includes(new URL(config.url).protocol))
@@ -82,7 +85,7 @@ export function browser(config: Config) {
                 let plan = explorer(options);
                 let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
                 let found = await findFailure(walks, options.concurrency ?? 1, ([walk, setup]) => {
-                    let choices = walk.map(input => (controls: Control[], url: string) => plan.choose(controls, url, input));
+                    let choices = walk.map(input => (screen: Screen) => plan.choose(screen, input));
                     return attempt(setup, false, plan.locators, choices);
                 });
                 if (found)
@@ -192,7 +195,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     let checksPassed = false;
     let failedCheck: { error: unknown; activeMs: number } | undefined;
     let hasRules = (config.rules?.length ?? 0) > 0;
+    let files = createFiles();
+    let downloads: Download[] = [];
+    let expectedDownloads = new Set<Download>();
     let page: Page = {
+        downloads,
         read: (callback, argument) => session.evaluate(callInPage(callback.toString(), argument)) as Promise<any>
     };
 
@@ -216,6 +223,8 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         // A failed request or logged error usually explains what went wrong after it, so one still waiting to be judged is reported first.
         monitor.judgeDiagnostics();
         throw error;
+    } finally {
+        await files.dispose();
     }
 
     async function open() {
@@ -232,6 +241,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         switch (step.kind) {
             case "expect": return expect(step);
             case "expectPage": return expectPage(step);
+            case "expectDownload": return expectDownload(step);
             case "reload":
             case "back":
             case "open": return navigate(step);
@@ -241,8 +251,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     async function act(action: Action) {
         startFrame(action);
-        if (!await perform(action, 3000))
+        let trigger = await perform(action, 3000);
+        if (!trigger)
             throw new Error("No actionable match for " + JSON.stringify(action.target));
+        if (trigger.shortfall)
+            throw new Error(trigger.shortfall + " for " + JSON.stringify(action.target));
 
         await takeScreenshot();
     }
@@ -296,6 +309,39 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         await takeScreenshot();
     }
 
+    /** Nothing is downloaded before an action asks for it, so a file that arrives proves that the action finished. */
+    async function expectDownload(step: DownloadExpectation) {
+        startFrame(step);
+        let deadlineMs = Date.now() + timeoutMs;
+        let explanation = "";
+        await waitUntil(
+            async () => {
+                let unexpected = downloads.filter(download => !expectedDownloads.has(download));
+                let download = unexpected.find(candidate => hasName(candidate, step.name));
+                let verdict = !!download && (!step.check || await checkDownload(download, step.check, step.argument, Math.max(1, deadlineMs - Date.now())));
+                if (download)
+                    explanation = typeof verdict == "object" && verdict ? ": " + verdict.failure : ": The check failed";
+                else
+                    explanation = unexpected.length ? ", but got " + unexpected.map(other => other.name).join(", ") : "";
+
+                if (download && verdict == true) {
+                    expectedDownloads.add(download);
+                    actionFinished = true;
+                }
+                return verdict == true;
+            },
+            () => "Expected download " + describeFileName(step.name) + explanation,
+            () => delay(20)
+        );
+        await takeScreenshot();
+    }
+
+    async function checkDownload(download: Download, check: string, argument: unknown, limitMs: number) {
+        let contents = JSON.stringify(await readFile(download.path, "base64"));
+        let file = `new File([Uint8Array.from(atob(${contents}), character => character.charCodeAt(0))], ${JSON.stringify(download.name)})`;
+        return checkInPage(`(${check})(${file}, ${JSON.stringify(argument)})`, limitMs);
+    }
+
     async function checkInPage(script: string, limitMs: number): Promise<Verdict> {
         try {
             return await session.evaluate(limitInPage(script, limitMs, '{ failure: "The check did not finish" }')) as Verdict;
@@ -313,19 +359,19 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let action: Action | Navigation | undefined;
         let performed = false;
         do {
-            action = await findAction((controls, url) => {
-                available = controls.length;
-                let untried = choose(controls.filter(control => !unusable.has(JSON.stringify(control.target))), url);
+            action = await findAction(screen => {
+                available = screen.controls.length;
+                let untried = choose({ ...screen, controls: screen.controls.filter(control => !unusable.has(JSON.stringify(control.target))) });
                 if (!untried)
                     unusable.clear();
 
-                return untried ?? choose(controls, url);
+                return untried ?? choose(screen);
             });
             if (action) {
                 deadlineMs = Math.min(deadlineMs, Date.now() + timeoutMs);
                 attempts++;
                 startFrame(action);
-                performed = await perform(action, 100);
+                performed = !!await perform(action, 100);
                 if (!performed) {
                     discardFrame();
                     if ("target" in action)
@@ -350,7 +396,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             if (diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
 
-            action = choose(controls, monitor.latest!.url);
+            action = choose({ controls, url: monitor.latest!.url, downloads });
             deadlineMs ??= Date.now() + timeoutMs;
         } while (!action && Date.now() < deadlineMs);
 
@@ -364,7 +410,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     async function perform(action: Action | Navigation, waitMs: number) {
         let trigger = "target" in action
-            ? await session.perform(await config.resolve?.(action) ?? action, waitMs)
+            ? await session.perform(await withLocalFiles(await config.resolve?.(action) ?? action), waitMs)
             : await session.perform(action.kind == "open" ? resolveAddress(config, action) : action, timeoutMs);
         if (!trigger && !("target" in action))
             throw new Error("No page arrived in time");
@@ -375,7 +421,15 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
             checksPassed = false;
             await read();
         }
-        return !!trigger;
+        return trigger;
+    }
+
+    async function withLocalFiles(action: Action): Promise<Action> {
+        if (action.kind != "choose")
+            return action;
+
+        let paths = await Promise.all(action.files.map(source => files.locate(source, downloads)));
+        return { ...action, files: paths.map(path => ({ path })) };
     }
 
     /** Waits for `arrived`, then for the checks to pass. A check that fails while the page is changing may only be early, so it fails the run once the page is quiet and its animations have ended. */
@@ -432,7 +486,8 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         animating = reading.animating;
         if (isChanging(reading))
             lastActiveMs = Date.now();
-        if (reading.observations.length || reading.diagnostics.length)
+        downloads.push(...reading.downloads ?? []);
+        if (reading.observations.length || reading.diagnostics.length || reading.downloads?.length)
             checksPassed = false;
 
         monitor.observe(reading);
@@ -445,7 +500,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     }
 
     function startFrame(step?: Step) {
-        frame = { label: describe(step), diagnostics: [], observations: 0 };
+        frame = { label: step ? describe(step) : "Open page", diagnostics: [], observations: 0 };
         trace.frames.push(frame);
         if (step)
             trace.steps.push(step);
@@ -465,25 +520,6 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
 function isChanging(reading: Reading) {
     return reading.pending || reading.observations.length > 0;
-}
-
-function describe(step?: Step) {
-    if (!step)
-        return "Open page";
-
-    switch (step.kind) {
-        case "reload": return "Reload page";
-        case "back": return "Go back";
-        case "open": return "Open " + step.url;
-        case "expectPage": return "Expect " + step.description;
-        default: return describeTargeted(step);
-    }
-}
-
-function describeTargeted(step: Action | Expectation) {
-    let { target, value } = step.kind == "expect" ? step.condition : { ...step, value: "value" in step ? step.value : undefined };
-    let verb = step.kind == "expect" ? "Expect " + step.condition.kind : step.kind[0]!.toUpperCase() + step.kind.slice(1);
-    return verb + " " + (target.options?.name ?? target.value) + (value == null ? "" : " · " + value);
 }
 
 async function minimize(failure: Failure, prefix: number, attempt: Attempt) {

@@ -1,0 +1,39 @@
+import type { Action, FileSource, Locator, Step } from "./api.js";
+import { describeFileName } from "./files.js";
+
+/** Names a step for people. What follows a dot is left out of short lists because it can be long or private. */
+export function describe(step: Step): string {
+    switch (step.kind) {
+        case "reload": return "Reload page";
+        case "back": return "Go back";
+        case "open": return "Open " + step.url;
+        case "expect": return withDetail("Expect " + step.condition.kind + " " + describeLocator(step.condition.target), step.condition.value);
+        case "expectPage": return "Expect " + step.description;
+        case "expectDownload": return "Expect download " + describeFileName(step.name);
+        default: return describeAction(step);
+    }
+}
+
+function describeAction(action: Action) {
+    let target = describeLocator(action.target);
+    switch (action.kind) {
+        case "click": return "Click " + target;
+        case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
+        default: return withDetail(action.kind[0]!.toUpperCase() + action.kind.slice(1) + " " + target, action.value);
+    }
+}
+
+function withDetail(summary: string, detail: string | undefined) {
+    return detail == null ? summary : summary + " · " + detail;
+}
+
+function describeLocator(target: Locator) {
+    return target.options?.name ?? target.value;
+}
+
+function describeSource(source: FileSource) {
+    if ("path" in source)
+        return source.path;
+
+    return "download" in source ? describeFileName(source.download) : source.name;
+}

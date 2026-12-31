@@ -138,12 +138,14 @@ An action needs exactly one visible match. Use `within` when there are several.
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
 | `select(target, value)` | Chooses an option by its value |
+| `chooseFile(target, "photo.png")` | Chooses files in a file field, or in the file chooser that a button opens |
 | `reload()` | Reloads the page |
 | `back()` | Goes back, as the browser's Back button does |
 | `open("/settings")` | Opens another address in your app |
 | `expectVisible(target)` | Waits for the target to be visible |
 | `expectState(condition)` | Waits for any condition to hold |
 | `expectPage(description, check, argument)` | Waits for a function that runs in the page to return `true` |
+| `expectDownload(name, check, argument)` | Waits for the page to download a file |
 
 `reload`, `back` and `open` keep cookies and stored data, so you can check what survives. They wait for the page to finish changing and for its requests to end before leaving it. Expectations that follow are only met by the new page.
 
@@ -165,6 +167,34 @@ await ui.run([
 ```
 
 The check runs in the browser, so it can't use variables from your test. Pass what it needs as the last argument, which has to be something JSON can hold. It can be async, and can return `{ failure: "..." }` to explain what is wrong. When a scenario fails, the replay line includes the source code of its checks, so it works without your test.
+
+### Choose and download files
+
+`chooseFile` takes paths, or files you make in the test. The target can be the file field, its label, or a button that opens a file chooser:
+
+```ts
+await ui.run([
+    chooseFile(button("Add photo"), "tests/photos/daiquiri.png"),
+    chooseFile(field("Notes"), file("notes.txt", "Two limes")),
+    expectVisible(text("notes.txt"))
+]);
+```
+
+`expectDownload` waits for a file by its name or a regular expression. Use `downloaded` to choose that file later in the run, such as to restore a backup:
+
+```ts
+let backup = /^backup-.*\.json$/;
+
+await ui.run([
+    click(button("Export")),
+    expectDownload(backup, async file => JSON.parse(await file.text()).recipes.length > 0),
+    click(button("Delete everything")),
+    chooseFile(field("Restore"), downloaded(backup)),
+    expectVisible(text("Recipes restored"))
+]);
+```
+
+The check works like the one for `expectPage`: it runs in the browser and can't use variables from your test. To check downloads with your own code or a library, write a [`settled` rule](#check-behind-the-ui) that reads `page.downloads`.
 
 ## Write rules
 
@@ -218,6 +248,16 @@ let sessionIsValid = rule("The session stays valid", settled(async (state, page)
 ```
 
 The function passed to `page.read` runs in the browser, so it can't use variables from your test. Pass what it needs as the second argument. Make one `page.read` call at a time.
+
+`page.downloads` lists the files that the page has downloaded so far in the run, each with a `name` and the `path` of its contents. This rule applies to every backup, however exploration comes to make it:
+
+```ts
+let backupsAreComplete = rule("Backups are complete", settled(async (state, page) => {
+    let backups = page.downloads.filter(download => download.name.startsWith("backup-"));
+    let contents = await Promise.all(backups.map(backup => Bun.file(backup.path).json()));
+    return contents.every(backup => Array.isArray(backup.recipes));
+}));
+```
 
 ### Allow expected errors
 
@@ -282,6 +322,8 @@ test("Explore booking", async () => {
 | `exclude` | Controls to leave alone |
 | `steps` | The most actions to take in each run (20 by default) |
 | `reloads` | Set to `true` to also reload the page now and then, for about one step in ten |
+| `files` | Files to choose from wherever the page asks for one, such as `["photo.png", file("notes.txt", "Two limes")]`. Without this, file fields are left alone |
+| `downloads` | Set to `true` to also use links that download a file |
 | `runs` | How many separate walks to take (1 by default) |
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
 | `seed` | Repeats the same random choices |
@@ -293,7 +335,9 @@ let { runs } = await ui.explore({ steps: 12 });
 expect(runs.some(run => run.endedEarly)).toBe(false);
 ```
 
-Exploration skips external links, downloads and file inputs. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
+To try restoring what your app exports, include `downloaded("backup.json")` in `files`. It is used once the page has downloaded that file. A button that opens a file chooser is clicked first, as if the user had canceled, and given files after that.
+
+Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
 
 ## When a test fails
 

@@ -26,7 +26,16 @@ export let within = (scope: Locator, target: Locator): Locator => ({ ...target, 
 
 export type Action =
     | { kind: "click"; target: Locator }
-    | { kind: "fill" | "press" | "select"; target: Locator; value: string };
+    | { kind: "fill" | "press" | "select"; target: Locator; value: string }
+    | { kind: "choose"; target: Locator; files: FileSource[] };
+
+/** A path is relative to the working directory. The contents of other files are part of the step, so it can be read back from JSON. */
+export type FileSource =
+    | { path: string }
+    | { name: string; text: string }
+    | { name: string; base64: string }
+    | { download: FileName };
+export type FileName = string | { pattern: string; flags: string };
 
 export type Expectation = { kind: "expect"; condition: Condition };
 /** Leaves the current page the way a user would, keeping what the app has stored. */
@@ -36,11 +45,18 @@ export type Navigation =
     | { kind: "open"; url: string };
 /** The check is the source of a function that runs in the page, so a step read back from JSON still works. */
 export type PageExpectation = { kind: "expectPage"; description: string; check: string; argument?: unknown };
-export type Step = Action | Navigation | Expectation | PageExpectation;
+export type DownloadExpectation = { kind: "expectDownload"; name: FileName; check?: string; argument?: unknown };
+export type Step = Action | Navigation | Expectation | PageExpectation | DownloadExpectation;
 export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
+/** Chooses files in a file field, or in the file chooser that the target opens. A string is a path. */
+export let chooseFile = (target: Locator, ...files: (string | FileSource)[]): Action => ({ kind: "choose", target, files: files.map(toFileSource) });
+export let file = (fileName: string, contents: string | Uint8Array): FileSource =>
+    typeof contents == "string" ? { name: fileName, text: contents } : { name: fileName, base64: Buffer.from(contents).toString("base64") };
+/** The latest file with this name that the page downloaded earlier in the run. */
+export let downloaded = (fileName: string | RegExp): FileSource => ({ download: toFileName(fileName) });
 export let reload = (): Navigation => ({ kind: "reload" });
 export let back = (): Navigation => ({ kind: "back" });
 /** The address can be relative to the application URL. */
@@ -64,6 +80,9 @@ export let expectVisible = (target: Locator) => expectState(visible(target));
 /** Waits until a function that runs in the page returns true. It cannot capture local variables, so pass values through the argument. The description completes "Expected ...". */
 export let expectPage = <A = undefined>(description: string, check: (argument: A) => Verdict | Promise<Verdict>, argument?: A): Step =>
     ({ kind: "expectPage", description, check: check.toString(), argument });
+/** Waits for the page to download a file. Each download meets one expectation. The check runs in the page, so like `expectPage` it cannot capture local variables. */
+export let expectDownload = <A = undefined>(fileName: string | RegExp, check?: (file: File, argument: A) => Verdict | Promise<Verdict>, argument?: A): Step =>
+    ({ kind: "expectDownload", name: toFileName(fileName), check: check?.toString(), argument });
 
 export interface State {
     url: string;
@@ -71,7 +90,15 @@ export interface State {
     timeMs: number;
 }
 
+export interface Download {
+    name: string;
+    /** Where the contents are, until the run ends. */
+    path: string;
+}
+
 export interface Page {
+    /** The files that the page has downloaded in this run. */
+    readonly downloads: readonly Download[];
     /** Runs a standalone function in the page and returns its JSON result. The function cannot capture local variables, so pass values through the argument. */
     read<T, A = undefined>(callback: (argument: A) => T, argument?: A): Promise<Awaited<T>>;
 }
@@ -129,6 +156,14 @@ export function requestsExcept(allow: (event: Diagnostic, state: State) => boole
         kind: "diagnostic",
         accepts: (event, state) => event.kind != "http" && event.kind != "network" || allow(event, state)
     });
+}
+
+export function toFileSource(source: string | FileSource): FileSource {
+    return typeof source == "string" ? { path: source } : source;
+}
+
+function toFileName(fileName: string | RegExp): FileName {
+    return typeof fileName == "string" ? fileName : { pattern: fileName.source, flags: fileName.flags };
 }
 
 function duration(timeoutMs: number) {

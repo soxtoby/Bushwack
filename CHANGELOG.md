@@ -6,6 +6,10 @@
 
 - `beforeLoad` option for `browser` to run a script in every document before the app's own scripts, such as to replace a browser API.
 - `seed` option for `browser` to store data, such as in IndexedDB, before the app opens.
+- `chooseFile(target, ...files)` step that chooses files in a file field or in the file chooser that a button opens. `file(name, contents)` makes one without a file on disk, and `downloaded(name)` uses one the page downloaded. `Action` now includes actions without a `value`, so check an action's `kind` before reading it.
+- `expectDownload(name, check, argument)` step that waits for the page to download a file and can check its contents.
+- `page.downloads` in `settled` rules lists the files downloaded so far.
+- `files` option for `explore` to choose files wherever the page asks for one, and `downloads` to use download links.
 
 ## v0.1.1
 
