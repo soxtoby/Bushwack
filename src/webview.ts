@@ -58,7 +58,6 @@ export function createTab(args: readonly string[]): Tab {
         async open(url, watch, allowedOrigins, setup, screen) {
             if (view && !await left) {
                 view.close();
-                downloads.close();
                 network?.close();
                 network = undefined;
                 view = undefined;
@@ -126,6 +125,7 @@ export function createTab(args: readonly string[]): Tab {
             if (!view)
                 return;
 
+            downloads.clear();
             network?.leave();
             let current = view;
             let aborted = false;
@@ -139,8 +139,6 @@ export function createTab(args: readonly string[]): Tab {
         },
         async close() {
             view?.close();
-            if (view)
-                downloads.close();
             network?.close();
         }
     };

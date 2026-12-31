@@ -11,7 +11,7 @@ export interface Files {
 }
 
 export function createFiles(): Files {
-    let directory: string | undefined;
+    let directory: Promise<string> | undefined;
     let written = 0;
 
     return {
@@ -32,13 +32,13 @@ export function createFiles(): Files {
         },
         async dispose() {
             if (directory)
-                await rm(directory, { recursive: true, force: true });
+                await rm(await directory, { recursive: true, force: true });
         }
     };
 
     async function write(fileName: string, contents: string | Uint8Array) {
-        directory ??= await mkdtemp(join(tmpdir(), "bushwack-"));
-        let path = join(directory, String(written++), basename(fileName));
+        directory ??= mkdtemp(join(tmpdir(), "bushwack-"));
+        let path = join(await directory, String(written++), basename(fileName));
         await mkdir(join(path, ".."));
         await writeFile(path, contents);
         return path;
