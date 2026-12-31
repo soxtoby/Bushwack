@@ -456,6 +456,8 @@ There is no standard way for a page to say what can be dragged. With `drags: tru
 | Sliders and splitters, by their role or `input` type | Anywhere along their track |
 | Elements with `cursor: grab`, `touch-action: none` or an `aria-roledescription` such as "sortable" | Similar elements, or anywhere nearby |
 
+A handle that only shows while the mouse is over its row is found too. Bushwack hovers over the row first, then drags the handle.
+
 To find the places that accept a drop, it sends a `dragover` event to elements and sees which ones respond. Your app's handlers run, but errors they throw are ignored.
 
 If that misses something or tries things that make no sense, say what can go where:

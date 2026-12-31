@@ -1,11 +1,12 @@
 import type { Action, Condition, Locator, Offset } from "./api.js";
-import { controls, noteAction, noteFileButton } from "./controls.js";
+import { controls, noteFileButton } from "./controls.js";
 import type { Observation, Watch } from "./driver.js";
 import { gestures } from "./gestures.js";
 import { centerOf, handles } from "./handles.js";
 import { noteHovered } from "./hovers.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 import { screenText } from "./screen-text.js";
+import { noteAction } from "./surroundings.js";
 import { closest, contains, elementAt, findRoots, followRoots, trees } from "./tree.js";
 
 declare global {

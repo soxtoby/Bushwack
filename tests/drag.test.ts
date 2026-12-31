@@ -126,6 +126,27 @@ describe("exploration", () => {
         expect(new Set(drags.map(({ to }) => "by" in to && to.value))).toEqual(new Set(["Done", "Bin"]));
     }, 15000);
 
+    for (let way of ["display", "visibility", "opacity"]) {
+        test("hovers to find handles hidden by " + way + ", and drags them to other rows", async () => {
+            let steps = await explore("grips?" + way, { steps: 8, drags: true });
+
+            let drags = steps.flatMap((step, index) => step.kind == "drag" ? [{ ...step, before: steps[index - 1]!.kind }] : []);
+            expect(drags).toHaveLength(4);
+            expect(drags.every(({ target, before }) => target.value == "::" && before == "hover")).toBe(true);
+            expect(drags.flatMap(({ to }) => "by" in to ? [to.value] : []).every(place => ["limes", "mint", "rum"].includes(place))).toBe(true);
+            expect(drags.some(({ to }) => "by" in to)).toBe(true);
+        }, 15000);
+    }
+
+    test("hovers to follow a path that starts from something hidden", async () => {
+        let sut = browser({ driver, url: server.url.href + "grips?visibility", rules: [rule("Limes come first", always(({ text }) => !text.includes("Order: mint")))] });
+
+        let failure = await capture(sut.explore({ steps: 10, seed: 1, drags: { from: testId("grip"), to: testId("rum") } }));
+
+        expect(failure.trace.steps).toMatchObject([{ kind: "hover", target: { value: "limes" } }, { kind: "drag", to: { value: "rum" } }]);
+        await expect(sut.replay(failure.trace)).rejects.toThrow("Limes come first");
+    }, 30000);
+
     test("moves sliders along their track", async () => {
         let steps = await explore("sliders", { steps: 16, drags: true });
 
@@ -165,7 +186,7 @@ describe("exploration", () => {
 });
 
 function serve(request: Request) {
-    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage(), "/copying": copyingPage() };
+    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage(), "/copying": copyingPage(), "/grips": gripsPage(new URL(request.url).search.slice(1)) };
     return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">' + pages[new URL(request.url).pathname], {
         headers: { "content-type": "text/html" }
     });
@@ -235,6 +256,37 @@ function boardPage() {
             };
             accept(document.querySelector("#done"), " is done");
             accept(document.querySelector("#bin"), " is gone");
+        </script>`;
+}
+
+/** The handle of a row is a plain box that only shows while the mouse is over the row. */
+function gripsPage(way: string) {
+    let [hidden, shown] = { visibility: ["visibility: hidden", "visibility: visible"], opacity: ["opacity: 0", "opacity: 1"] }[way] ?? ["display: none", "display: inline"];
+    return `
+        <style>p { height: 40px } p span { cursor: grab; touch-action: none; ${hidden} } p:hover span { ${shown} }</style>
+        <main></main><output></output>
+        <script>
+            let items = ["limes", "mint", "rum"];
+            let main = document.querySelector("main");
+            let show = () => {
+                main.innerHTML = items.map(item => '<p data-testid="' + item + '">' + item + ' <span data-testid="grip">::</span></p>').join("");
+                document.querySelector("output").textContent = "Order: " + items.join(", ");
+            };
+            show();
+            let dragged;
+            main.onpointerdown = event => {
+                dragged = event.target.matches("span") && event.target.parentElement.dataset.testid;
+                main.setPointerCapture(event.pointerId);
+            };
+            main.onpointerup = event => {
+                let place = document.elementsFromPoint(event.clientX, event.clientY).find(element => element.matches("p"));
+                if (dragged && place) {
+                    let index = items.indexOf(place.dataset.testid);
+                    items = items.filter(item => item != dragged).toSpliced(index, 0, dragged);
+                    show();
+                }
+                dragged = undefined;
+            };
         </script>`;
 }
 

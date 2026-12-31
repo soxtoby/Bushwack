@@ -2,7 +2,8 @@ import type { DragPath, Locator, Offset } from "./api.js";
 import type { Area, Handle } from "./driver.js";
 import { isDisabled, isVisible, query } from "./elements.js";
 import { createLocator } from "./finder.js";
-import { childrenOf, contains, parentOf, selectAll } from "./tree.js";
+import { createLookout, isRevealed } from "./surroundings.js";
+import { childrenOf, closest, contains, parentOf, selectAll } from "./tree.js";
 
 interface Draggable {
     element: HTMLElement;
@@ -25,8 +26,18 @@ export function handles(paths: true | readonly DragPath[]): Handle[] {
     let found = paths == true ? detectHandles(locate) : paths.flatMap(path => followPath(path, locate));
     return found.flatMap(({ element, to, reach }) => {
         let target = isDisabled(element) ? undefined : locate(element);
-        return target && (to.length || reach) ? [{ target, to, reach, matches: watched.flatMap((set, index) => set.has(element) ? [index] : []) }] : [];
+        return target && (to.length || reach)
+            ? [{ target, to, reach, matches: watched.flatMap((set, index) => set.has(element) ? [index] : []), revealed: isRevealed(element) }]
+            : [];
     });
+}
+
+/** What could be dragged if it showed, as some handles only do while the mouse is over what they move. */
+export function hiddenHandles(paths: true | readonly DragPath[]) {
+    let hidden = paths == true
+        ? findDraggables(element => !isVisible(element)).map(({ element }) => element)
+        : paths.flatMap(({ from }) => query(from)).filter(element => !isVisible(element));
+    return hidden.filter(element => !isDisabled(element) && !closest(element, "[aria-hidden=true]"));
 }
 
 interface FoundHandle {
@@ -47,7 +58,9 @@ function followPath({ from, to }: DragPath, locate: (element: HTMLElement) => Lo
 }
 
 function detectHandles(locate: (element: HTMLElement) => Locator | undefined): FoundHandle[] {
-    let draggables = findDraggables();
+    let draggables = findDraggables(isVisible);
+    let hidden = findDraggables(element => !isVisible(element));
+    let lookOutFrom = createLookout();
     let natives = draggables.filter(({ kind }) => kind == "native").map(({ element }) => element);
     let zones = natives.length ? findDropZones() : [];
     let nativePlaces = [...zones, ...natives.filter(element => !zones.length || zones.some(zone => contains(zone, element)))];
@@ -56,23 +69,34 @@ function detectHandles(locate: (element: HTMLElement) => Locator | undefined): F
         if (kind == "range")
             return { element, to: [], reach: reachOf(element, findTrack(element)) };
 
-        let places = kind == "native"
-            ? nativePlaces.filter(place => !contains(place, element))
-            : draggables.filter(other => other.kind == kind && other.element != element && looksLike(other.element, element)).map(other => other.element);
-        let to = places.filter(place => fitsOnScreenWith(place, element)).flatMap(place => locate(place) ?? []);
+        let isSimilar = (other: Draggable) => other.kind == kind && other.element != element && looksLike(other.element, element);
+        let places = kind == "native" ? nativePlaces : draggables.filter(isSimilar).map(other => other.element);
+        // The handles of other rows can be hidden while the mouse is over this one, but what they belong to still shows.
+        let standIns = kind == "native" && zones.length ? [] : hidden.filter(isSimilar).map(other => lookOutFrom(other.element).shown as HTMLElement);
+        let to = Array.from(new Set([...places, ...standIns]))
+            .filter(place => !contains(place, element) && fitsOnScreenWith(place, element))
+            .flatMap(place => locate(place) ?? []);
         return { element, to, reach: kind == "pointer" || !to.length ? nearby() : undefined };
     });
 }
 
-function findDraggables() {
+function findDraggables(isWanted: (element: HTMLElement) => boolean) {
     let draggables = selectAll("*").flatMap(element => {
-        let kind = element instanceof HTMLElement && isVisible(element) ? draggableKind(element) : undefined;
+        let kind = element instanceof HTMLElement && isWanted(element) ? draggableKind(element) : undefined;
         return kind ? [{ element, kind } satisfies Draggable] : [];
     });
     // The style that suggests dragging can be on a container as well as on what is dragged.
+    let containers = new Set(draggables.filter(({ kind }) => kind != "range").flatMap(({ element }) => ancestorsOf(element)));
+    let natives = new Set<Element>(draggables.filter(({ kind }) => kind == "native").map(({ element }) => element));
     return draggables.filter(({ element, kind }) => kind != "pointer"
-        || !draggables.some(other => other.kind != "range" && other.element != element
-            && (contains(element, other.element) || other.kind == "native" && contains(other.element, element))));
+        || !containers.has(element) && !ancestorsOf(element).some(ancestor => natives.has(ancestor)));
+}
+
+function ancestorsOf(element: Element) {
+    let ancestors: Element[] = [];
+    for (let ancestor = parentOf(element); ancestor; ancestor = parentOf(ancestor))
+        ancestors.push(ancestor);
+    return ancestors;
 }
 
 /** No standard says what a script lets users drag, so this goes by what such elements usually need to work. */

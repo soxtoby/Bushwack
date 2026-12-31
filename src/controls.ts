@@ -1,20 +1,15 @@
 import type { Control } from "./driver.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 import { createFinder } from "./finder.js";
+import { isRevealed } from "./surroundings.js";
 import { closest, selectAll } from "./tree.js";
 
 const selector = "button,a[href],input,textarea,select,summary,[role],[tabindex='0']";
 let fileButtons = new WeakMap<HTMLElement, string>();
-let shownBeforeHover: Set<HTMLElement> | undefined;
 
 /** Nothing on the page says that a button opens a file chooser, so that is only known once one has. */
 export function noteFileButton(element: HTMLElement, accept: string) {
     fileButtons.set(element, accept);
-}
-
-/** Notes what already shows, to tell what the mouse reveals. Any other action leaves nothing to compare with. */
-export function noteAction(isHover: boolean) {
-    shownBeforeHover = isHover ? new Set(selectAll(selector).filter(isVisible)) : undefined;
 }
 
 export function hiddenControls() {
@@ -44,7 +39,7 @@ export function controls(): Control[] {
             matches: watched.flatMap((set, index) => set.has(element) ? [index] : []),
             options,
             accept: isFileInput(element) ? element.accept : fileButtons.get(element),
-            revealed: !!shownBeforeHover && !shownBeforeHover.has(element)
+            revealed: isRevealed(element)
         }];
     });
 }

@@ -24,6 +24,8 @@ export interface Handle {
     to: (Locator | Offset)[];
     /** How far it can go from its center, if it does not need a particular place. */
     reach?: Area;
+    /** Whether it only started to show once the last action moved the mouse over something. */
+    revealed?: boolean;
 }
 
 export interface Area {
@@ -38,7 +40,7 @@ export interface Gesture {
     kind: "doubleClick" | "rightClick" | "hover";
     target: Locator;
     matches: number[];
-    /** For a hover, describes how the controls hidden there are built into the page, which is usually the same for every row of a list. */
+    /** For a hover, describes how the things hidden there are built into the page, which is usually the same for every row of a list. */
     look?: string;
 }
 

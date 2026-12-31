@@ -94,6 +94,7 @@ export function explorer(options: Exploration) {
                 return toggle(network[input.network % network.length]!, taken);
 
             let usable = usableControls(controls, downloaded);
+            let draggable = handles.filter(handle => !isExcluded(handle));
             let screen = url + JSON.stringify(usable.map(control => control.target));
 
             // Choosing a file is something new to try with a button that has only been clicked, and so is dragging it.
@@ -101,7 +102,7 @@ export function explorer(options: Exploration) {
                 ...usable.map(control => control.files.length
                     ? { key: "choose for", target: control.target, act: () => chooseFile(control.target, control.files[input.file! % control.files.length]!) }
                     : { key: "use", target: control.target, act: () => use(control, input) }),
-                ...handles.filter(handle => !isExcluded(handle)).map(handle =>
+                ...draggable.map(handle =>
                     ({ key: "drag", target: handle.target, act: () => dragHandle(handle, input.drag!) })),
                 ...gestures.filter(gesture => !isExcluded(gesture) && !isUseless(gesture)).map(gesture =>
                     ({ key: gesture.kind, target: gesture.target, act: () => makeGesture(gesture) }))
@@ -110,7 +111,7 @@ export function explorer(options: Exploration) {
                 return;
 
             // What a hover reveals is gone once the mouse moves on.
-            let revealed = new Set(usable.filter(control => control.revealed).map(control => JSON.stringify(control.target)));
+            let revealed = new Set([...usable, ...draggable].filter(found => found.revealed).map(found => JSON.stringify(found.target)));
             let reachable = revealed.size ? options.filter(option => revealed.has(JSON.stringify(option.target))) : options;
             let fresh = reachable.filter(option => !tried.has(option.key));
             let pool = fresh.length ? fresh : reachable;
@@ -119,8 +120,8 @@ export function explorer(options: Exploration) {
             return option.act();
         },
         /** Whether the last hover led to anything that the walk can use. */
-        hasRevealed({ controls, downloads: downloaded }: Screen) {
-            return usableControls(controls, downloaded).some(control => control.revealed);
+        hasRevealed({ controls, handles, downloads: downloaded }: Screen) {
+            return usableControls(controls, downloaded).some(control => control.revealed) || handles.some(handle => handle.revealed && !isExcluded(handle));
         },
         /** Controls are often hidden for other reasons, such as being in a closed menu, so a place is not hovered over again, and neither is anything that looks like it after a few tries. */
         giveUpOn(action: { target: Locator }) {

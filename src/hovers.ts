@@ -1,7 +1,7 @@
 import type { Locator } from "./api.js";
 import { hiddenControls } from "./controls.js";
-import { isVisible } from "./elements.js";
-import { parentOf } from "./tree.js";
+import { hiddenHandles } from "./handles.js";
+import { createLookout, findNearestTarget, isPage, lookOf } from "./surroundings.js";
 
 export interface HoverPlace {
     element: HTMLElement;
@@ -25,7 +25,7 @@ export function noteHovered(target: Locator) {
         hovered.add(surroundings);
 }
 
-/** Finds what shows around each hidden control, which is where the mouse usually has to be for it to show. A long list has a place in every row, so only a few that look alike are given at a time, starting with new ones. */
+/** Finds what shows around each hidden control or drag handle, which is where the mouse usually has to be for it to show. A long list has a place in every row, so only a few that look alike are given at a time, starting with new ones. */
 export function findHoverPlaces(locate: (element: HTMLElement) => Locator | undefined): HoverPlace[] {
     offered.clear();
     return Array.from(groupByLook(findSurroundings())).flatMap(([look, alike]) => {
@@ -40,32 +40,25 @@ export function findHoverPlaces(locate: (element: HTMLElement) => Locator | unde
     });
 }
 
-/** Finds the hidden parts of everything that has a control hidden in it. */
+/** Finds the hidden parts of everything that has something to use hidden in it. */
 function findSurroundings() {
     let surroundings = new Map<HTMLElement, HiddenPart[]>();
-    // Controls hidden together have the same surroundings, and a long list can have thousands of them.
-    let known = new Map<Element, { shown: Element; path: string }>();
-    for (let control of hiddenControls()) {
-        let { shown, path } = lookOutFrom(control);
+    let lookOutFrom = createLookout();
+    for (let element of findHidden()) {
+        let { shown, path } = lookOutFrom(element);
         // The mouse is already over it, so moving there would change nothing.
         if (shown instanceof HTMLElement && !isPage(shown) && !shown.matches(":hover")) {
             let parts = surroundings.get(shown) ?? [];
-            parts.push({ path, label: labelOf(control) });
+            parts.push({ path, label: labelOf(element) });
             surroundings.set(shown, parts);
         }
     }
     return surroundings;
+}
 
-    function lookOutFrom(element: Element): { shown: Element; path: string } {
-        let found = known.get(element);
-        if (!found) {
-            let parent = parentOf(element);
-            let outside = hasVisibleArea(element) || !parent ? undefined : lookOutFrom(parent);
-            found = outside ? { ...outside, path: lookOf(element) + " < " + outside.path } : { shown: element, path: "" };
-            known.set(element, found);
-        }
-        return found;
-    }
+function findHidden() {
+    let { drags } = window.bushwackWatch;
+    return new Set([...hiddenControls(), ...drags ? hiddenHandles(drags) : []]);
 }
 
 function groupByLook(surroundings: Map<HTMLElement, HiddenPart[]>) {
@@ -99,32 +92,8 @@ function groupBy<T>(items: Iterable<T>, keyOf: (item: T) => string) {
     return groups;
 }
 
-/** What surrounds a hidden control can be a plain box that nothing identifies, but then it is usually part of something that also responds to the mouse. */
-function findNearestTarget(surroundings: HTMLElement, locate: (element: HTMLElement) => Locator | undefined) {
-    let element: Element | null = surroundings;
-    let target: Locator | undefined;
-    while (element instanceof HTMLElement && !isPage(element) && !(target = locate(element)))
-        element = parentOf(element);
-
-    return target && { element: element as HTMLElement, target };
-}
-
-/** The mouse is always somewhere on the page itself, so that is never what makes something show. */
-function isPage(element: Element) {
-    return element == document.body || element == document.documentElement;
-}
-
-function hasVisibleArea(element: Element) {
-    let { width, height } = element.getBoundingClientRect();
-    return width > 0 && height > 0 && isVisible(element as HTMLElement);
-}
-
-function labelOf(control: HTMLElement) {
-    return control.getAttribute("aria-label") || control.title || control.textContent!.trim();
-}
-
-function lookOf(element: Element) {
-    return element.localName + " " + (element.getAttribute("class") ?? "");
+function labelOf(element: HTMLElement) {
+    return element.getAttribute("aria-label") || element.title || element.textContent!.trim();
 }
 
 /** Picks up to `count` items from all along a list. */
