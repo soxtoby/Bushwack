@@ -30,6 +30,7 @@ export let nth = (target: Locator, index: number): Locator => ({ ...target, nth:
 
 export type Action =
     | { kind: "click" | "doubleClick" | "rightClick"; target: Locator; modifiers?: Modifier[] }
+    | { kind: "hover"; target: Locator }
     | { kind: "press"; target: Locator; value: string; modifiers?: Modifier[] }
     | { kind: "fill" | "select"; target: Locator; value: string }
     | { kind: "choose"; target: Locator; files: FileSource[] }
@@ -79,6 +80,8 @@ export let click = (target: Locator): Action => ({ kind: "click", target });
 export let doubleClick = (target: Locator): Action => ({ kind: "doubleClick", target });
 /** Clicks with the right mouse button, which opens a context menu. A touch screen has no equivalent, so there it fails. */
 export let rightClick = (target: Locator): Action => ({ kind: "rightClick", target });
+/** Moves the mouse over something and leaves it there, for what only shows while it is. A touch screen has no equivalent, so there it fails. */
+export let hover = (target: Locator): Action => ({ kind: "hover", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });

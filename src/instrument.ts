@@ -87,14 +87,15 @@ function watchChanges() {
         observeTree(document);
         for (let type of ["input", "change", "popstate", "hashchange"])
             addEventListener(type, markAndSample, true);
-        for (let type of ["focusin", "focusout", "transitionend", "animationend", "resize", "load"])
+        // Styles for `:hover` change what shows without changing the document.
+        for (let type of ["focusin", "focusout", "mouseover", "mouseout", "transitionend", "animationend", "resize", "load"])
             addEventListener(type, markDirty, true);
         followRoots(root => {
             dirty = true;
             observeTree(root);
-            // These do not leave a shadow root, or not while focus stays inside it.
+            // These do not leave a shadow root, or not while the focus or the mouse stays inside it.
             root.addEventListener("change", markAndSample, true);
-            for (let type of ["focusin", "focusout", "transitionend", "animationend", "load", "slotchange"])
+            for (let type of ["focusin", "focusout", "mouseover", "mouseout", "transitionend", "animationend", "load", "slotchange"])
                 root.addEventListener(type, markDirty, true);
         });
         requestAnimationFrame(frame);
@@ -199,7 +200,8 @@ function prepare(action: Action) {
         throw new Error("Ambiguous locator " + JSON.stringify(action.target));
 
     let element = elements[0];
-    if (!element || isDisabled(element) || action.kind == "fill" && textField(element)?.readOnly)
+    // Something disabled can still explain itself while the mouse is over it.
+    if (!element || isDisabled(element) && action.kind != "hover" || action.kind == "fill" && textField(element)?.readOnly)
         return null;
 
     window.bushwack.fileInput = fileInputs[0];

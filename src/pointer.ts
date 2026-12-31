@@ -36,6 +36,11 @@ export async function untilTapsAreSeparate() {
     await Bun.sleep(Math.max(0, lastTapMs + 500 - Date.now()));
 }
 
+/** Only the browser's own mouse makes `:hover` styles apply. It stays there until something else moves it. */
+export async function hover(view: WebView, { x, y }: Point) {
+    await view.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+}
+
 export async function drag(view: WebView, start: Point, end: Point, options: { touch: boolean; native: boolean }) {
     if (options.touch)
         await dragByTouch(view, start, end);

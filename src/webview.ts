@@ -5,7 +5,7 @@ import { collectDownloads, type Downloads } from "./downloads.js";
 import type { Observation, Reading, Session, Setup, Trigger, Watch } from "./driver.js";
 import { holdKeys, pressKey } from "./keyboard.js";
 import { controlNetwork, type Network, type NetworkRules } from "./network.js";
-import { doublePress, drag, press, untilTapsAreSeparate, type Point } from "./pointer.js";
+import { doublePress, drag, hover, press, untilTapsAreSeparate, type Point } from "./pointer.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -533,6 +533,9 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
         // Chrome only sends a page `contextmenu` for a real finger, so holding a simulated one would test nothing.
         throw new Error("Cannot right-click on a touch screen");
 
+    if (touch && action.kind == "hover")
+        throw new Error("Cannot hover on a touch screen");
+
     if (touch && action.kind == "doubleClick")
         await untilTapsAreSeparate();
 
@@ -562,6 +565,8 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
         await holdKeys(view, action.modifiers, modifiers => doublePress(view, target, { touch, modifiers }));
     else if (action.kind == "rightClick")
         await holdKeys(view, action.modifiers, modifiers => view.click(target.x, target.y, { button: "right", modifiers }));
+    else if (action.kind == "hover")
+        await hover(view, target);
     else if (action.kind == "drag")
         await drag(view, target, target.end!, { touch, native: target.native });
     else if (action.kind == "press")

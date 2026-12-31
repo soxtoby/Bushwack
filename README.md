@@ -140,6 +140,7 @@ Open shadow roots are treated as part of the page. Everything here finds what is
 | `click(target)` | Clicks |
 | `doubleClick(target)` | Clicks twice, for controls that respond to a double-click |
 | `rightClick(target)` | Clicks with the right mouse button, such as to open a context menu. Fails on a touch screen |
+| `hover(target)` | Moves the mouse over the target and [leaves it there](#hover-to-show-more). Fails on a touch screen |
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
 | `holding("Control", click(target))` | [Holds keys down](#hold-keys-down) during a click of any kind or a key press |
@@ -160,6 +161,19 @@ Open shadow roots are treated as part of the page. Everything here finds what is
 `reload`, `back` and `open` keep cookies and stored data, so you can check what survives. These and the network steps wait for the page to finish changing and for its requests to end first. Expectations after a new page opens are only met by that page.
 
 The conditions are `visible`, `hidden`, `enabled`, `disabled`, `editable`, `readOnly` and `hasValue(target, value)`. You can use the same conditions in rules.
+
+### Hover to show more
+
+An action never uses something a user can't see. If a button only shows while the mouse is over its row, hover over the row first:
+
+```ts
+await ui.run([
+    hover(testId("limes")),
+    click(within(testId("limes"), button("Remove")))
+]);
+```
+
+The mouse stays there until a later step moves it, as clicks, drags and other hovers do. Take care if you find the row by a name that comes from its contents, such as `role("row", { name: "Limes" })`. Once the button shows, the name becomes "Limes Remove".
 
 ### Hold keys down
 

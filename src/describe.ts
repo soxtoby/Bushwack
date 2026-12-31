@@ -25,6 +25,7 @@ function describeAction(action: Action) {
         case "click": return describeClick("click", action.modifiers) + " " + target;
         case "doubleClick": return describeClick("double-click", action.modifiers) + " " + target;
         case "rightClick": return describeClick("right-click", action.modifiers) + " " + target;
+        case "hover": return "Hover over " + target;
         case "press": return withDetail("Press " + target, [...describeKeys(action.modifiers), action.value].join("+"));
         case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
         case "drag": return "Drag " + target + " " + describePlace(action.to);
