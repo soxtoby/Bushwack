@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Action, Download, DownloadExpectation, DragPath, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
 import { describe } from "./describe.js";
 import type { Driver, Reading, Session } from "./driver.js";
-import { explorer, type Exploration, type Options, type Screen } from "./explore.js";
+import { explorer, type Exploration, type FileChoice, type Options, type Screen } from "./explore.js";
 import { createFiles, describeFileName, hasName } from "./files.js";
 import { Monitor, Violation } from "./monitor.js";
 import { callInPage, limitInPage, toSource, type PageScript } from "./page.js";
@@ -14,7 +14,7 @@ import { chooseSteps, isFixed, type Scenario } from "./scenario.js";
 
 export * from "./api.js";
 export type * from "./driver.js";
-export type { Exploration, Options, PageScript, Respond, Scenario };
+export type { Exploration, FileChoice, Options, PageScript, Respond, Scenario };
 export { Failure, htmlReport, regression, type Report, type Result, type Trace } from "./report.js";
 
 export interface Config {

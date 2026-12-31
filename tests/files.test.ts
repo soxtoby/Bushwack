@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import {
-    after, always, browser, button, chooseFile, click, downloaded, eventually, expectDownload, expectVisible, field, file, link, noPageErrors, type Result, rule, settled, text,
+    after, always, browser, button, chooseFile, click, downloaded, eventually, expectDownload, expectVisible, field, file, type FileChoice, link, noPageErrors, type Result, rule, settled, text,
     type Verdict, visible
 } from "bushwack";
 import { webview } from "bushwack/bun";
@@ -138,13 +138,23 @@ describe("exploration", () => {
         expect(filesGiven(result)).toEqual({ Picture: ["limes.PNG"], Backup: ["bar.json", "bar.zip"], Scan: ["limes.PNG"], Anything: ["bar.json", "bar.zip", "limes.PNG"] });
     }, 15000);
 
-    test("gives a field exactly the files it is paired with", async () => {
-        let files = [file("limes.png", "image"), [field("Picture"), [notes]], [button("Scan"), [file("scan.pdf", "")]]] as const;
+    test("gives a target exactly its own files, and shares the rest", async () => {
+        let files = [
+            { files: [file("limes.png", "image")] },
+            { target: field("Picture"), files: [notes] },
+            { target: button("Scan"), files: [file("scan.pdf", "")] }
+        ];
 
         let result = await browser({ driver, url: url + "kinds" }).explore({ steps: 30, seed: 1, files });
 
         expect(filesGiven(result)).toEqual({ Picture: ["notes.txt"], Scan: ["scan.pdf"], Anything: ["limes.png"] });
     }, 15000);
+
+    test("rejects a mixture of files and targets", async () => {
+        let files = [notes, { target: field("Picture"), files: [notes] }] as FileChoice[];
+
+        await expect(browser({ driver, url }).explore({ files })).rejects.toThrow("not a mixture");
+    });
 
     test("finds, reduces and replays a file that breaks the page", async () => {
         let sut = browser({ driver, url, rules: [noPageErrors] });

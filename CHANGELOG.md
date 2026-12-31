@@ -9,7 +9,7 @@
 - `chooseFile(target, ...files)` step that chooses files in a file field or in the file chooser that a button opens. `file(name, contents)` makes one without a file on disk, and `downloaded(name)` uses one the page downloaded. `Action` now includes actions without a `value`, so check an action's `kind` before reading it.
 - `expectDownload(name, check, argument)` step that waits for the page to download a file and can check its contents.
 - `page.downloads` in `settled` rules lists the files downloaded so far.
-- `files` option for `explore` to choose files that suit each field, or the ones you pair it with, and `downloads` to use download links.
+- `files` option for `explore` to choose files that each field accepts, or the ones you give for it, and `downloads` to use download links.
 - `offline()` and `online()` steps that disconnect and reconnect the network, including for service workers.
 - `respond(request, reply)` step that answers matching requests with a fixed reply, and `respond` option for `browser` that answers them with a function.
 - `network` option for `explore` to turn any of those steps on and off now and then.

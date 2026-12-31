@@ -389,21 +389,22 @@ Exploration skips external links. It will press anything else, including delete 
 
 ### Explore with files
 
-List the files to use, and each field is given the ones that its `accept` attribute allows. Pair a field with its own list to choose for yourself:
+List the files to use, such as `files: ["tests/photo.png", "tests/menu.pdf"]`, and each field is given the ones that its `accept` attribute allows.
+
+To choose for yourself what a field gets, use a list of objects instead, and give one a `target`:
 
 ```ts
 await ui.explore({
     files: [
-        "tests/photo.png",
-        "tests/menu.pdf",
-        [field("Restore backup"), [downloaded("backup.json"), file("broken.json", "{")]]
+        { files: ["tests/photo.png", "tests/menu.pdf"] },
+        { target: field("Restore backup"), files: [downloaded("backup.json"), file("broken.json", "{")] }
     ]
 });
 ```
 
-Here, a field with `accept="image/*"` only gets the photo, and one with no `accept` gets the photo or the menu. **Restore backup** only gets the two files it is paired with, whatever its `accept` says, so you can also try files it should reject. A field that nothing suits is left alone.
+Files without a `target` go to any other field that accepts them. Here, a field with `accept="image/*"` only gets the photo, and one with no `accept` gets the photo or the menu. **Restore backup** only gets its own two files, whatever its `accept` says, so you can also try files it should reject. A field that nothing suits is left alone.
 
-A pair works for a button that opens a file chooser too. Bushwack clicks such a button once, as if the user had canceled, to learn what it asks for. A `downloaded` file is used once the page has downloaded it.
+The `target` can also be a button that opens a file chooser. Bushwack clicks such a button once, as if the user had canceled, to learn what it asks for. A `downloaded` file is used once the page has downloaded it.
 
 ### Explore by dragging
 

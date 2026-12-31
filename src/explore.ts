@@ -14,6 +14,13 @@ export interface Options {
     concurrency?: number;
 }
 
+export interface FileChoice {
+    /** A file field, or a button that opens a file chooser, to give exactly these files. Without this, they go to any other field that accepts them. */
+    target?: Locator;
+    /** A string is a path. */
+    files: readonly (string | FileSource)[];
+}
+
 export interface Exploration extends Options {
     setup?: Scenario;
     steps?: number;
@@ -21,11 +28,8 @@ export interface Exploration extends Options {
     exclude?: readonly Locator[];
     /** Reloads the page now and then, in place of about one step in ten. */
     reloads?: boolean;
-    /**
-     * Files to choose from wherever the page asks for one like it. A string is a path. A field that none of them suit is left alone.
-     * Pair a field, or a button that opens a file chooser, with a list to give it exactly those files.
-     */
-    files?: readonly (string | FileSource | readonly [Locator, readonly (string | FileSource)[]])[];
+    /** Files to choose from when the page asks for one. A plain list is for any field that accepts them. A field that none of them suit is left alone. */
+    files?: readonly (string | FileSource)[] | readonly FileChoice[];
     /** Uses links that download a file. Without this, only buttons can start a download. */
     downloads?: boolean;
     /** Drags things as well as clicking them. Give paths to say what can go where, or `true` to work it out from the page. */
@@ -46,8 +50,9 @@ export interface Screen {
 
 export function explorer(options: Exploration) {
     let { inputs = [], exclude = [], steps = 20, reloads = false, downloads = false, network = [] } = options;
-    let files = options.files?.flatMap(entry => isPaired(entry) ? [] : [toFileSource(entry)]) ?? [];
-    let pairedFiles = options.files?.filter(isPaired).map(([locator, sources]) => ({ locator, files: sources.map(toFileSource) })) ?? [];
+    let fileChoices = toFileChoices(options.files ?? []);
+    let targetedChoices = fileChoices.flatMap(({ target, files }) => target ? [{ target, files }] : []);
+    let sharedFiles = fileChoices.flatMap(({ target, files }) => target ? [] : files);
     let drags = !options.drags || options.drags == true ? options.drags || undefined : [options.drags].flat() as DragPath[];
     if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("Expected at least one exploration step");
@@ -67,7 +72,7 @@ export function explorer(options: Exploration) {
     let tried = new Set<string>();
     return {
         drags,
-        locators: [...exclude, ...inputs.map(([locator]) => locator), ...pairedFiles.map(({ locator }) => locator)],
+        locators: [...exclude, ...inputs.map(([locator]) => locator), ...targetedChoices.map(({ target }) => target)],
         walks: fc.array(choice, { minLength: steps, maxLength: steps }),
         choose({ url, controls, handles, downloads: downloaded, steps: taken }: Screen, input: Input): Action | Navigation | NetworkChange | undefined {
             if (input.reload)
@@ -108,9 +113,9 @@ export function explorer(options: Exploration) {
         if (accept == null)
             return [];
 
-        let paired = pairedFiles.find((_, index) => matches.includes(exclude.length + inputs.length + index));
-        return (paired?.files ?? files).filter(source => (!("download" in source) || latestDownload(source.download, downloaded))
-            && (paired || isAccepted(source, accept, downloaded)));
+        let own = targetedChoices.filter((_, index) => matches.includes(exclude.length + inputs.length + index));
+        let files = own.length ? own.flatMap(choice => choice.files) : sharedFiles.filter(source => isAccepted(source, accept, downloaded));
+        return files.filter(source => !("download" in source) || latestDownload(source.download, downloaded));
     }
 
     function use({ target, type, options, matches }: Control, input: Input) {
@@ -134,8 +139,17 @@ export function explorer(options: Exploration) {
     }
 }
 
-function isPaired(entry: NonNullable<Exploration["files"]>[number]): entry is readonly [Locator, readonly (string | FileSource)[]] {
-    return Array.isArray(entry);
+function toFileChoices(entries: NonNullable<Exploration["files"]>) {
+    let choices = entries.filter(isFileChoice);
+    let files = entries.flatMap(entry => isFileChoice(entry) ? [] : [entry]);
+    if (choices.length && files.length)
+        throw new TypeError("Expected files to be a list of files or a list of { target, files }, not a mixture");
+
+    return [...choices, { target: undefined, files }].map(({ target, files }) => ({ target, files: files.map(toFileSource) }));
+}
+
+function isFileChoice(entry: string | FileSource | FileChoice): entry is FileChoice {
+    return typeof entry == "object" && "files" in entry;
 }
 
 /** Being dropped anywhere counts as one more place. */
