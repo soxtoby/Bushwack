@@ -1,4 +1,4 @@
-import type { Action, FileSource, Locator, Step } from "./api.js";
+import type { Action, FileSource, Locator, Offset, Step } from "./api.js";
 import { describeFileName } from "./files.js";
 
 /** Names a step for people. What follows a dot is left out of short lists because it can be long or private. */
@@ -24,6 +24,7 @@ function describeAction(action: Action) {
     switch (action.kind) {
         case "click": return "Click " + target;
         case "choose": return withDetail("Choose file for " + target, action.files.map(describeSource).join(", "));
+        case "drag": return "Drag " + target + " " + describePlace(action.to);
         default: return withDetail(action.kind[0]!.toUpperCase() + action.kind.slice(1) + " " + target, action.value);
     }
 }
@@ -33,7 +34,11 @@ function withDetail(summary: string, detail: string | undefined) {
 }
 
 function describeLocator(target: Locator) {
-    return target.options?.name ?? target.value;
+    return (target.options?.name ?? target.value) + (target.nth == null ? "" : " #" + (target.nth + 1));
+}
+
+function describePlace(place: Locator | Offset) {
+    return "by" in place ? "to " + describeLocator(place) : "by " + place.x + ", " + place.y;
 }
 
 function describeSource(source: FileSource) {

@@ -1,6 +1,7 @@
-import type { Action, Condition } from "./api.js";
+import type { Action, Condition, Locator, Offset } from "./api.js";
 import { controls, noteFileButton } from "./controls.js";
 import type { Observation, Watch } from "./driver.js";
+import { centerOf, handles } from "./handles.js";
 import { isDisabled, isFileInput, isVisible, query, standIns, textField } from "./elements.js";
 
 declare global {
@@ -41,7 +42,8 @@ function read(discover: boolean, openedFileChooser: boolean) {
     let animating = finiteAnimations().length > 0;
     sample(afterAction, animating);
     afterAction = false;
-    return { controls: discover ? controls() : [], animating, loading: document.readyState != "complete" };
+    let { drags } = window.bushwackWatch;
+    return { controls: discover ? controls() : [], handles: discover && drags ? handles(drags) : [], animating, loading: document.readyState != "complete" };
 }
 
 /** Notes where a navigation starts or arrives. The next read records the screen even if it looks the same. */
@@ -158,7 +160,15 @@ function prepare(action: Action) {
     if (!point)
         return null;
 
-    let trigger = { ...point, matches: matches(element), timeMs: now() };
+    let end = action.kind == "drag" ? findDragEnd(element, action.to) : undefined;
+    if (action.kind == "drag") {
+        // Making room for the end can scroll the start.
+        point = centerOf(element);
+        if (!end || !isOnScreen(point) || !isOnScreen(end))
+            return null;
+    }
+
+    let trigger = { ...point, end, native: element.closest("[draggable=true]") != null, matches: matches(element), timeMs: now() };
     lastTarget = element;
     afterAction = true;
     if (action.kind == "select") {
@@ -187,10 +197,33 @@ function prepare(action: Action) {
 /** Scrolls to an element and returns its center, or nothing if a user could not press it there. */
 function reach(element: HTMLElement) {
     element.scrollIntoView({ block: "center", behavior: "instant" });
-    let rect = element.getBoundingClientRect();
-    let x = rect.x + rect.width / 2;
-    let y = rect.y + rect.height / 2;
+    let { x, y } = centerOf(element);
     return !isMoving(element) && element.contains(document.elementFromPoint(x, y)) ? { x, y } : undefined;
+}
+
+function findDragEnd(element: HTMLElement, to: Locator | Offset) {
+    if (!("by" in to)) {
+        let { x, y } = centerOf(element);
+        let clamp = (value: number, limit: number) => Math.min(Math.max(value, 0), limit - 1);
+        return { x: clamp(x + to.x, innerWidth), y: clamp(y + to.y, innerHeight) };
+    }
+
+    let places = query(to).filter(isVisible);
+    if (places.length > 1)
+        throw new Error("Ambiguous locator " + JSON.stringify(to));
+
+    let place = places[0];
+    if (!place || isMoving(place))
+        return;
+
+    if (!isOnScreen(centerOf(place)))
+        place.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+
+    return centerOf(place);
+}
+
+function isOnScreen({ x, y }: { x: number; y: number }) {
+    return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
 }
 
 function matches(element: HTMLElement) {

@@ -127,8 +127,9 @@ Find elements the way a user would, by their role, label or text:
 | `text("Saved")` | An element by its text |
 | `testId("total")` | An element by its `data-testid` |
 | `within(dialog("Settings"), button("Save"))` | A match inside another element |
+| `nth(testId("card"), 2)` | One of several visible matches, counting from 0 |
 
-An action needs exactly one visible match. Use `within` when there are several.
+An action needs exactly one visible match. Use `within` when there are several, or `nth` if nothing else tells them apart.
 
 ### Act and expect
 
@@ -138,6 +139,8 @@ An action needs exactly one visible match. Use `within` when there are several.
 | `fill(target, value)` | Replaces a field's value |
 | `press(target, "Enter")` | Presses a key |
 | `select(target, value)` | Chooses an option by its value |
+| `drag(target, otherTarget)` | Drags to the middle of another element |
+| `drag(target, { x: 0, y: 80 })` | Drags by a distance in pixels, stopping at the edge of the screen |
 | `chooseFile(target, "photo.png")` | Chooses files in a file field, or in the file chooser that a button opens |
 | `reload()` | Reloads the page |
 | `back()` | Goes back, as the browser's Back button does |
@@ -367,6 +370,7 @@ test("Explore booking", async () => {
 | `reloads` | Set to `true` to also reload the page now and then, for about one step in ten |
 | `files` | Files to choose from wherever the page asks for one, such as `["photo.png", file("notes.txt", "Two limes")]`. Without this, file fields are left alone |
 | `downloads` | Set to `true` to also use links that download a file |
+| `drags` | Set to `true` to also [drag things](#explore-by-dragging), or say what can be dragged where |
 | `network` | Network steps to turn on and off now and then, such as `[offline(), respond("POST /api/orders", { status: 503 })]`, for about one step in ten |
 | `runs` | How many separate walks to take (1 by default) |
 | `concurrency` | How many runs to execute at once (1 by default; only when runs don't share mutable server state) |
@@ -384,6 +388,32 @@ To try restoring what your app exports, include `downloaded("backup.json")` in `
 With `offline()` in `network`, a link or reload that needs the server fails the run, as it would for a user. If your app isn't meant to load offline, leave out `reloads` and exclude links that open another page.
 
 Exploration skips external links. It will press anything else, including delete buttons, so only point it at an app and data you can afford to lose.
+
+### Explore by dragging
+
+There is no standard way for a page to say what can be dragged. With `drags: true`, Bushwack goes by the signs that most pages give:
+
+| What it drags | Where to |
+| --- | --- |
+| Elements with `draggable="true"` (not on touch screens) | Places that accept a drop, and similar elements |
+| Sliders and splitters, by their role or `input` type | Anywhere along their track |
+| Elements with `cursor: grab`, `touch-action: none` or an `aria-roledescription` such as "sortable" | Similar elements, or anywhere nearby |
+
+To find the places that accept a drop, it sends a `dragover` event to elements and sees which ones respond. Your app's handlers run, but errors they throw are ignored.
+
+If that misses something or tries things that make no sense, say what can go where:
+
+```ts
+await ui.explore({
+    drags: [
+        { from: testId("card"), to: [testId("column"), testId("trash")] },
+        { from: role("separator"), to: [{ x: -100, y: 0 }, { x: 100, y: 0 }] },
+        { from: testId("crop-corner") }
+    ]
+});
+```
+
+Unlike the target of a step, `from` and `to` can match any number of elements. Bushwack picks one of each. Leave `to` out for something that can go anywhere nearby. A single path doesn't need the list. Use `exclude` to leave something where it is.
 
 ## When a test fails
 

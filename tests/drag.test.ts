@@ -1,0 +1,230 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { browser, button, click, drag, type Exploration, expectVisible, noPageErrors, nth, always, role, rule, settled, testId, text } from "bushwack";
+import { webview } from "bushwack/bun";
+import { capture } from "./capture.js";
+
+let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });
+let driver = webview();
+let phone = webview({ screen: { width: 390, height: 844, touch: true } });
+let grip = (drink: string) => button("Move " + drink);
+
+afterAll(() => server.stop(true));
+
+describe("drag", () => {
+    for (let [label, screen] of [["mouse", driver], ["touch", phone]] as const) {
+        test("moves something by " + label + " to another element or by a distance", async () => {
+            let sut = browser({ driver: screen, url: server.url.href + "list" });
+
+            await sut.run([
+                drag(grip("Daiquiri"), grip("Paloma")), expectVisible(text("Order: Negroni, Paloma, Daiquiri")),
+                drag(grip("Daiquiri"), { x: 0, y: -40 }), expectVisible(text("Order: Negroni, Daiquiri, Paloma"))
+            ]);
+        });
+    }
+
+    test("drops something that uses the browser's own dragging", async () => {
+        let sut = browser({ driver, url: server.url.href + "board" });
+
+        await sut.run([drag(text("Buy limes"), text("Done")), expectVisible(text("Buy limes is done")), expectVisible(text("Finished dragging"))]);
+    });
+
+    test("only drops where the page allows it", async () => {
+        let sut = browser({ driver, url: server.url.href + "board" });
+
+        await sut.run([drag(text("Buy limes"), text("Notes")), expectVisible(text("Finished dragging")), expectVisible(text("Nothing done"))]);
+    });
+
+    test("sets a slider", async () => {
+        let sut = browser({ driver, url: server.url.href + "sliders" });
+
+        await sut.run([drag(role("slider", { name: "Strength" }), { x: 1000, y: 0 }), expectVisible(text("Strength 100"))]);
+    });
+
+    test("scrolls to reach both ends", async () => {
+        let sut = browser({ driver, url: server.url.href + "tall" });
+
+        await sut.run([drag(testId("card"), testId("place")), expectVisible(text("Dropped in place"))]);
+    });
+
+    test("fails if there is nowhere to drag to", async () => {
+        let sut = browser({ driver, url: server.url.href + "list" });
+
+        await expect(sut.run([drag(grip("Daiquiri"), grip("Mojito"))])).rejects.toThrow("No actionable match");
+    });
+});
+
+describe("nth", () => {
+    test("picks one of several visible matches", async () => {
+        let sut = browser({ driver, url: server.url.href + "list" });
+
+        await sut.run([drag(nth(testId("grip"), 0), nth(testId("grip"), 2)), expectVisible(text("Order: Negroni, Paloma, Daiquiri"))]);
+        await expect(sut.run([click(nth(testId("grip"), 3))])).rejects.toThrow("No actionable match");
+    });
+});
+
+describe("exploration", () => {
+    test("drags nothing unless told to", async () => {
+        let steps = await explore("list", { steps: 12 });
+
+        expect(steps.filter(step => step.kind == "drag")).toEqual([]);
+    });
+
+    for (let [label, screen] of [["mouse", driver], ["touch", phone]] as const) {
+        test("finds what a script lets users drag by " + label + ", and where to", async () => {
+            let orders = new Set<string>();
+            let sut = browser({ driver: screen, url: server.url.href + "list", rules: [noPageErrors, rule("Records", always(({ text }) => !!orders.add(/Order: .*/.exec(text)?.[0] ?? "")))] });
+
+            let result = await sut.explore({ steps: 25, seed: 1, drags: true });
+
+            let drags = result.runs[0]!.steps.flatMap(step => step.kind == "drag" ? [step] : []);
+            expect(drags.some(({ to }) => "by" in to)).toBe(true);
+            expect(drags.some(({ to }) => "x" in to)).toBe(true);
+            expect(orders.size).toBeGreaterThan(3);
+        }, 15000);
+    }
+
+    test("finds the places that accept a drop, without disturbing the page", async () => {
+        let sut = browser({ driver, url: server.url.href + "board", rules: [noPageErrors, rule("Never looks dragged over", settled(({ text }) => !text.includes("Over")))] });
+
+        let result = await sut.explore({ steps: 12, seed: 1, drags: true });
+
+        let drags = result.runs[0]!.steps.flatMap(step => step.kind == "drag" ? [step] : []);
+        expect(new Set(drags.map(({ target }) => target.value))).toEqual(new Set(["Buy limes", "Wash glasses"]));
+        expect(new Set(drags.map(({ to }) => "by" in to && to.value))).toEqual(new Set(["Done", "Bin"]));
+    }, 15000);
+
+    test("moves sliders along their track", async () => {
+        let steps = await explore("sliders", { steps: 16, drags: true });
+
+        let drags = steps.flatMap(step => step.kind == "drag" && "x" in step.to ? [{ name: step.target.options?.name ?? step.target.value, ...step.to }] : []);
+        expect(new Set(drags.map(({ name }) => name))).toEqual(new Set(["Strength", "Sweetness"]));
+        expect(drags.every(({ x }) => Math.abs(x) <= 200)).toBe(true);
+    }, 15000);
+
+    test("follows the paths it is given", async () => {
+        let steps = await explore("list", { steps: 20, drags: { from: testId("grip"), to: [role("heading", { name: "Drinks" }), { x: 0, y: 40 }] } });
+
+        let drags = steps.flatMap(step => step.kind == "drag" ? [step] : []);
+        expect(new Set(drags.map(({ target }) => target.options?.name))).toEqual(new Set(["Move Daiquiri", "Move Negroni", "Move Paloma"]));
+        expect(new Set(drags.map(({ to }) => JSON.stringify(to)))).toEqual(new Set([JSON.stringify(role("heading", { name: "Drinks" })), '{"x":0,"y":40}']));
+    }, 15000);
+
+    test("leaves excluded things where they are", async () => {
+        let steps = await explore("list", { steps: 15, drags: true, exclude: [grip("Daiquiri")] });
+
+        let targets = new Set(steps.flatMap(step => step.kind == "drag" ? [step.target.options?.name] : []));
+        expect(targets).toEqual(new Set(["Move Negroni", "Move Paloma"]));
+    }, 15000);
+
+    test("reduces and replays a failure that takes a drag", async () => {
+        let sut = browser({ driver, url: server.url.href + "board", rules: [rule("Nothing is thrown away", always(({ text }) => !text.includes("is gone")))] });
+
+        let failure = await capture(sut.explore({ steps: 20, seed: 1, drags: true }));
+
+        expect(failure.trace.steps).toMatchObject([{ kind: "drag", to: { value: "Bin" } }]);
+        await expect(sut.replay(failure.trace)).rejects.toThrow("Nothing is thrown away");
+    }, 30000);
+
+    async function explore(path: string, options: Exploration) {
+        let result = await browser({ driver, url: server.url.href + path, rules: [noPageErrors] }).explore({ seed: 1, ...options });
+        return result.runs[0]!.steps;
+    }
+});
+
+function serve(request: Request) {
+    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage() };
+    return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">' + pages[new URL(request.url).pathname], {
+        headers: { "content-type": "text/html" }
+    });
+}
+
+/** Reorders with pointer events, as most sortable lists do. */
+function listPage() {
+    return `
+        <style>li { height: 40px } button { cursor: grab; touch-action: none; width: 40px; height: 30px }</style>
+        <h1>Drinks</h1><ul></ul><p></p>
+        <script>
+            let drinks = ["Daiquiri", "Negroni", "Paloma"];
+            let list = document.querySelector("ul");
+            let show = () => {
+                list.innerHTML = drinks.map(drink => '<li><button data-testid="grip" aria-label="Move ' + drink + '">⠿</button> ' + drink + '</li>').join("");
+                document.querySelector("p").textContent = "Order: " + drinks.join(", ");
+            };
+            show();
+            let dragged;
+            list.onpointerdown = event => {
+                dragged = event.target.closest("button")?.ariaLabel.slice(5);
+                list.setPointerCapture(event.pointerId);
+            };
+            list.onpointerup = event => {
+                if (dragged) {
+                    let index = Math.min(2, Math.max(0, Math.floor((event.clientY - list.getBoundingClientRect().top) / 40)));
+                    drinks = drinks.filter(drink => drink != dragged).toSpliced(index, 0, dragged);
+                    dragged = undefined;
+                    show();
+                }
+            };
+        </script>`;
+}
+
+/** Uses the browser's own dragging. The bin fails for a drag that never started, as a probe is. */
+function boardPage() {
+    return `
+        <style>section { width: 200px; height: 90px; border: 1px solid }</style>
+        <div draggable="true">Buy limes</div><div draggable="true"><i></i><span>Wash glasses</span></div>
+        <section id="done"><h2>Done</h2></section><section id="bin"><h2>Bin</h2></section><section><h2>Notes</h2></section>
+        <p id="result">Nothing done</p><p id="state"></p><p id="over"></p>
+        <script>
+            let dragged;
+            let show = (id, message) => document.querySelector(id).textContent = message;
+            for (let card of document.querySelectorAll("[draggable]")) {
+                card.ondragstart = event => {
+                    dragged = card;
+                    event.dataTransfer.setData("text/plain", card.textContent);
+                };
+                card.ondragend = () => {
+                    dragged = undefined;
+                    show("#state", "Finished dragging");
+                };
+            }
+            let accept = (zone, drop) => {
+                zone.ondragover = event => {
+                    event.preventDefault();
+                    show("#over", "Over");
+                    if (zone.id == "bin")
+                        dragged.classList.add("doomed");
+                };
+                zone.ondragleave = () => show("#over", "");
+                zone.ondrop = event => {
+                    show("#over", "");
+                    show("#result", event.dataTransfer.getData("text/plain") + drop);
+                };
+            };
+            accept(document.querySelector("#done"), " is done");
+            accept(document.querySelector("#bin"), " is gone");
+        </script>`;
+}
+
+function slidersPage() {
+    return `
+        <label>Strength<input type="range" value="50" style="width: 200px" oninput="document.querySelector('p').textContent = 'Strength ' + value"></label>
+        <div style="width: 200px; height: 20px; position: relative; background: silver">
+            <span role="slider" aria-label="Sweetness" tabindex="0" style="position: absolute; left: 90px; width: 20px; height: 20px; background: black"></span>
+        </div><p></p>`;
+}
+
+function tallPage() {
+    return `
+        <div style="height: 1500px"></div>
+        <div data-testid="place" style="height: 40px">Place</div><div style="height: 600px"></div>
+        <div data-testid="card" style="height: 40px; touch-action: none">Card</div><div style="height: 1500px"></div>
+        <p></p>
+        <script>
+            let place = document.querySelector("[data-testid=place]");
+            onpointerdown = event => window.started = event.target.dataset.testid;
+            onpointerup = event => {
+                if (started == "card" && document.elementFromPoint(event.clientX, event.clientY) == place)
+                    place.textContent = "Dropped in place";
+            };
+        </script>`;
+}

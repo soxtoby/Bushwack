@@ -13,6 +13,8 @@ export interface Locator {
     value: string;
     options?: RoleOptions;
     scope?: Locator;
+    /** The position among the visible matches, counting from 0. */
+    nth?: number;
 }
 
 export let role = (value: string, options?: RoleOptions): Locator => ({ by: "role", value, options });
@@ -23,11 +25,27 @@ export let field = (value: string): Locator => ({ by: "label", value });
 export let text = (value: string): Locator => ({ by: "text", value });
 export let testId = (value: string): Locator => ({ by: "testId", value });
 export let within = (scope: Locator, target: Locator): Locator => ({ ...target, scope });
+/** Picks one of several visible matches by its position, counting from 0. */
+export let nth = (target: Locator, index: number): Locator => ({ ...target, nth: index });
 
 export type Action =
     | { kind: "click"; target: Locator }
     | { kind: "fill" | "press" | "select"; target: Locator; value: string }
-    | { kind: "choose"; target: Locator; files: FileSource[] };
+    | { kind: "choose"; target: Locator; files: FileSource[] }
+    | { kind: "drag"; target: Locator; to: Locator | Offset };
+
+/** A distance in CSS pixels. */
+export interface Offset {
+    x: number;
+    y: number;
+}
+
+export interface DragPath {
+    /** What can be dragged. Unlike the target of an action, this can match any number of elements. */
+    from: Locator;
+    /** Where it can go. Every element that matches is a possible place. Without this, it can go anywhere nearby. */
+    to?: Locator | Offset | readonly (Locator | Offset)[];
+}
 
 /** A path is relative to the working directory. The contents of other files are part of the step, so it can be read back from JSON. */
 export type FileSource =
@@ -57,6 +75,8 @@ export let click = (target: Locator): Action => ({ kind: "click", target });
 export let fill = (target: Locator, value: string): Action => ({ kind: "fill", target, value });
 export let press = (target: Locator, value: string): Action => ({ kind: "press", target, value });
 export let select = (target: Locator, value: string): Action => ({ kind: "select", target, value });
+/** Drags from the center of the target to the center of another element, or by an offset that ends inside the visible part of the page. */
+export let drag = (target: Locator, to: Locator | Offset): Action => ({ kind: "drag", target, to });
 /** Chooses files in a file field, or in the file chooser that the target opens. A string is a path. */
 export let chooseFile = (target: Locator, ...files: (string | FileSource)[]): Action => ({ kind: "choose", target, files: files.map(toFileSource) });
 export let file = (fileName: string, contents: string | Uint8Array): FileSource =>

@@ -3,7 +3,7 @@ import type { Locator } from "./api.js";
 
 export function query(locator: Locator): HTMLElement[] {
     let scopes = locator.scope ? query(locator.scope) : [document.body];
-    return scopes.flatMap(scope => {
+    let found = scopes.flatMap(scope => {
         let screen = within(scope);
         switch (locator.by) {
             case "role": return screen.queryAllByRole(locator.value, locator.options);
@@ -12,6 +12,7 @@ export function query(locator: Locator): HTMLElement[] {
             case "testId": return screen.queryAllByTestId(locator.value);
         }
     });
+    return locator.nth == null ? found : found.filter(isVisible).slice(locator.nth, locator.nth + 1);
 }
 
 export function textField(element: HTMLElement) {

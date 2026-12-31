@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Download, DownloadExpectation, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
+import type { Action, Download, DownloadExpectation, DragPath, Expectation, Locator, Navigation, NetworkChange, Page, PageExpectation, Rule, Step, Verdict } from "./api.js";
 import { describe } from "./describe.js";
 import type { Driver, Reading, Session } from "./driver.js";
 import { explorer, type Exploration, type Options, type Screen } from "./explore.js";
@@ -89,7 +89,7 @@ export function browser(config: Config) {
                 let walks = await fc.sample(fc.tuple(plan.walks, chooseSteps(options.setup ?? [])), { seed, numRuns: options.runs ?? 1 });
                 let found = await findFailure(walks, options.concurrency ?? 1, ([walk, setup]) => {
                     let choices = walk.map(input => (screen: Screen) => plan.choose(screen, input));
-                    return attempt(setup, false, plan.locators, choices);
+                    return attempt(setup, false, { locators: plan.locators, drags: plan.drags, choices });
                 });
                 if (found)
                     return minimize(found.failure, walks[found.index]![1].length, attempt);
@@ -133,7 +133,14 @@ function resolveAddress({ url: appUrl, allowedOrigins = [] }: Config, { url }: {
     return { kind: "open", url: address.href };
 }
 
-type Attempt = (steps: readonly Step[], shrinking?: boolean, locators?: Locator[], choices?: Choose[]) => Promise<Failure | undefined>;
+interface Walk {
+    /** What the choices need to recognize on the page. */
+    locators: Locator[];
+    drags?: true | readonly DragPath[];
+    choices: Choose[];
+}
+
+type Attempt = (steps: readonly Step[], shrinking?: boolean, walk?: Walk) => Promise<Failure | undefined>;
 
 async function suite(config: Config, options: Options, run: (attempt: Attempt, seed: number) => Promise<Failure | void>): Promise<Result> {
     if (options.runs != null && (!Number.isSafeInteger(options.runs) || options.runs < 1))
@@ -163,9 +170,9 @@ async function suite(config: Config, options: Options, run: (attempt: Attempt, s
 
     return result;
 
-    async function attempt(steps: readonly Step[], shrinking = false, locators: Locator[] = [], choices: Choose[] = []) {
+    async function attempt(steps: readonly Step[], shrinking = false, { locators, drags, choices }: Walk = { locators: [], choices: [] }) {
         let performed: Step[] = [];
-        let monitor = new Monitor(config.rules ?? [], steps, locators, performed);
+        let monitor = new Monitor(config.rules ?? [], steps, locators, performed, drags);
         let trace: Trace = { steps: performed, frames: [], hits: monitor.hits, untriggered: [], shrinking, replayedRunIndex };
         await config.reset?.(steps);
         let session = await config.driver.connect();
@@ -384,8 +391,12 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let performed = false;
         do {
             action = await findAction(screen => {
-                available = screen.controls.length;
-                let untried = choose({ ...screen, controls: screen.controls.filter(control => !unusable.has(JSON.stringify(control.target))) });
+                available = screen.controls.length + screen.handles.length;
+                let untried = choose({
+                    ...screen,
+                    controls: screen.controls.filter(control => !unusable.has("use " + JSON.stringify(control.target))),
+                    handles: screen.handles.filter(handle => !unusable.has("drag " + JSON.stringify(handle.target)))
+                });
                 if (!untried)
                     unusable.clear();
 
@@ -399,7 +410,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
                 if (!performed) {
                     discardFrame();
                     if ("target" in action)
-                        unusable.add(JSON.stringify(action.target));
+                        unusable.add((action.kind == "drag" ? "drag " : "use ") + JSON.stringify(action.target));
                 }
             }
         } while (action && !performed && (Date.now() < deadlineMs || attempts < available));
@@ -416,11 +427,11 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
         let action: Action | Navigation | NetworkChange | undefined;
         do {
             await settle();
-            let { controls, diagnostics } = await read(true);
+            let { controls, handles = [], diagnostics } = await read(true);
             if (diagnostics.length)
                 await waitUntil(isQuiet, () => "Page did not settle", () => delay(5));
 
-            action = choose({ controls, url: monitor.latest!.url, downloads, steps: trace.steps });
+            action = choose({ controls, handles, url: monitor.latest!.url, downloads, steps: trace.steps });
             deadlineMs ??= Date.now() + timeoutMs;
         } while (!action && Date.now() < deadlineMs);
 

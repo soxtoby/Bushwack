@@ -13,6 +13,9 @@
 - `offline()` and `online()` steps that disconnect and reconnect the network, including for service workers.
 - `respond(request, reply)` step that answers matching requests with a fixed reply, and `respond` option for `browser` that answers them with a function.
 - `network` option for `explore` to turn any of those steps on and off now and then.
+- `drag(target, to)` step that drags to another element or by a distance, with the mouse or by touch.
+- `drags` option for `explore` to also drag things. It works out what can go where, or follows the paths you give it.
+- `nth(target, index)` locator that picks one of several matches.
 
 ### Fixed
 

@@ -1,4 +1,4 @@
-import type { Action, Condition, Diagnostic, Locator, Navigation, NetworkChange, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
+import type { Action, Condition, Diagnostic, DragPath, Locator, Navigation, NetworkChange, Page, Predicate, Requirement, Rule, State, Step, Verdict } from "./api.js";
 import type { Observation, Reading, Trigger, Watch } from "./driver.js";
 
 export class Violation extends Error {
@@ -30,9 +30,10 @@ export class Monitor {
     private stepsBeforeLastAction = 0;
     private openedDocument = true;
 
-    constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[]) {
+    constructor(private readonly rules: readonly Rule[], steps: readonly Step[], locators: Locator[], private readonly performed: readonly Step[], drags?: true | readonly DragPath[]) {
         // Keep the caller's locator prefix indices intact because explore() indexes into them by position.
         this.watch.locators = [...locators];
+        this.watch.drags = drags;
         let conditionKeys = new Map<string, number>();
         let locatorKeys = new Map(locators.map((locator, index) => [JSON.stringify(locator), index]));
         let registerCondition = (predicate: Predicate<unknown>) => {

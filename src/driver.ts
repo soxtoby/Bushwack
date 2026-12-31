@@ -1,4 +1,4 @@
-import type { Action, Condition, Diagnostic, Download, Locator, Navigation, NetworkChange, State } from "./api.js";
+import type { Action, Condition, Diagnostic, Download, DragPath, Locator, Navigation, NetworkChange, Offset, State } from "./api.js";
 
 export interface Observation extends State {
     values: (boolean | string | null)[];
@@ -14,9 +14,28 @@ export interface Control {
     opensFiles?: boolean;
 }
 
+/** Something that can be dragged. */
+export interface Handle {
+    target: Locator;
+    matches: number[];
+    /** Places to drop it. */
+    to: (Locator | Offset)[];
+    /** How far it can go from its center, if it does not need a particular place. */
+    reach?: Area;
+}
+
+export interface Area {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+}
+
 export interface Watch {
     conditions: Condition<unknown>[];
     locators: Locator[];
+    /** What can be dragged and where to, or `true` to find out from the page. Handles are not looked for without this. */
+    drags?: true | readonly DragPath[];
 }
 
 export interface Reading {
@@ -28,6 +47,7 @@ export interface Reading {
     /** Whether an animation that will end is running anywhere on the page. */
     animating: boolean;
     controls: Control[];
+    handles?: Handle[];
 }
 
 export interface Trigger {

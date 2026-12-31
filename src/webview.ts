@@ -2,8 +2,9 @@ import { WebView } from "bun";
 import { join } from "node:path";
 import type { Action, Diagnostic, FileSource, Navigation, NetworkChange } from "./api.js";
 import { collectDownloads, type Downloads } from "./downloads.js";
-import type { Control, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
+import type { Control, Handle, Observation, Session, Setup, Trigger, Watch } from "./driver.js";
 import { controlNetwork, type Network, type NetworkRules } from "./network.js";
+import { drag, press, type Point } from "./pointer.js";
 
 // Either feature can trigger a Windows blank-password probe on fresh profiles (crbug.com/541310282).
 const unwantedFeatures = process.platform == "win32" ? ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"] : [];
@@ -102,12 +103,13 @@ export function createTab(args: readonly string[]): Tab {
             // The page can open one while this waits for it, which the next reading then reports.
             let opened = openedFileChooser;
             openedFileChooser = false;
-            let page = await view!.evaluate<{ controls: Control[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${opened})`);
+            let page = await view!.evaluate<{ controls: Control[]; handles: Handle[]; animating: boolean; loading: boolean } | null>(`window.bushwack.read(${discover}, ${opened})`);
             return {
                 observations: observations.splice(0),
                 diagnostics: diagnostics.splice(0),
                 downloads: downloads.take(),
                 controls: page?.controls ?? [],
+                handles: page?.handles ?? [],
                 animating: !!page?.animating,
                 pending: page == null || page.loading || pending.size > 0 || downloads.pending || view!.loading
             };
@@ -523,7 +525,7 @@ function isWithinDocument(currentUrl: string, nextUrl: string) {
 
 async function perform(view: WebView, action: Action, waitMs: number, touch: boolean) {
     let deadlineMs = Date.now() + waitMs;
-    let target: Trigger & Point | null = null;
+    let target: Trigger & Point & { end?: Point; native: boolean } | null = null;
     do {
         try {
             target = await view.evaluate("window.bushwack.prepare(" + JSON.stringify(action) + ")");
@@ -544,6 +546,8 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
 
     if (action.kind == "click")
         await press(view, target, touch);
+    else if (action.kind == "drag")
+        await drag(view, target, target.end!, { touch, native: target.native });
     else if (action.kind == "press")
         await view.press(action.value);
     else if (action.kind == "fill") {
@@ -553,11 +557,6 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
             await view.press("Backspace");
     }
     return target;
-}
-
-interface Point {
-    x: number;
-    y: number;
 }
 
 /** Sets the files of the field being acted on, or presses a button that opens a file chooser. Returns why not, if none opens. */
@@ -587,12 +586,4 @@ async function chooseFiles(view: WebView, sources: FileSource[], pressButton: ()
         view.removeEventListener("Page.fileChooserOpened", onOpened);
         await view.cdp("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
     }
-}
-
-async function press(view: WebView, { x, y }: Point, touch: boolean) {
-    if (!touch)
-        return view.click(x, y);
-
-    await view.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await view.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
