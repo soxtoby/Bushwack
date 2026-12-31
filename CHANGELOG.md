@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.1
+
 ### Added
 
 - `concurrency` option for `run` and `explore` to execute independent runs in parallel.
