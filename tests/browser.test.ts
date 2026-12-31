@@ -206,6 +206,18 @@ describe("run", () => {
         await sut.run([click(button("Go")), expectVisible(text("Went before the picture"))]);
     });
 
+    test("clicks a button that takes a while to become enabled, given a long timeout", async () => {
+        let sut = browser({ driver, url: url + "enabling?3500", timeoutMs: 10_000 });
+
+        await sut.run([click(button("Submit")), expectVisible(text("Submitted"))]);
+    });
+
+    test("fails if a button is not enabled within a short timeout", async () => {
+        let sut = browser({ driver, url: url + "enabling?2000", timeoutMs: 500 });
+
+        await expect(sut.run([click(button("Submit"))])).rejects.toThrow("No actionable match");
+    });
+
     test("fills a field once it becomes editable", async () => {
         let sut = browser({ driver, url: url + "motion", rules: [] });
 
@@ -538,6 +550,11 @@ async function serve(request: Request) {
             <label>Email<input readonly></label>
             <button onclick="setTimeout(() => document.querySelector('input').readOnly=false, 100)">Unlock</button>
             <p></p>`, { headers: { "content-type": "text/html" } });
+
+    if (path == "/enabling")
+        return new Response(`
+            <button disabled onclick="this.after('Submitted')">Submit</button>
+            <script>setTimeout(() => document.querySelector("button").disabled=false, ${search.slice(1)})</script>`, { headers: { "content-type": "text/html" } });
 
     if (path == "/opening")
         return new Response(`

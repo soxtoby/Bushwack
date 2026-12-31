@@ -282,7 +282,7 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
 
     async function act(action: Action) {
         startFrame(action);
-        let trigger = await perform(action, 3000);
+        let trigger = await perform(action, timeoutMs);
         if (!trigger)
             throw new Error("No actionable match for " + JSON.stringify(action.target));
         if (trigger.shortfall)

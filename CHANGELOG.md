@@ -14,6 +14,10 @@
 
 - Locators, conditions, actions, exploration and the `text` that rules see now include open shadow roots, along with what their slots show. A locator that also matches something in one can become ambiguous.
 
+### Fixed
+
+- Actions in a scenario wait as long as `timeoutMs` for their target, instead of always 3 seconds. By default that is now 4 seconds.
+
 ## v0.1.2
 
 ### Added
