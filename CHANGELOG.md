@@ -2,11 +2,7 @@
 
 ## Unreleased
 
-## v0.2.0
-
-### Breaking
-
-- The package is now `bushwhack`, with the correct spelling, instead of `bushwack`. Change the dependency, and imports from `"bushwack"` and `"bushwack/bun"`.
+## v0.1.2
 
 ### Added
 

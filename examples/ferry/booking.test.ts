@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { pathToFileURL } from "node:url";
-import { button, click, Failure } from "bushwhack";
+import { button, click, Failure } from "bushwack";
 import { correctFare } from "./fares.js";
 import { ferryScenarios, report, server } from "./scenarios.js";
 

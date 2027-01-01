@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { always, back, browser, button, click, expectVisible, noPageErrors, reload, rule, text } from "bushwhack";
-import { webview } from "bushwhack/bun";
+import { always, back, browser, button, click, expectVisible, noPageErrors, reload, rule, text } from "bushwack";
+import { webview } from "bushwack/bun";
 
 let requests: string[] = [];
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });

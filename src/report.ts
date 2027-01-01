@@ -85,7 +85,7 @@ export async function save(target: string | Report, result: Result, failure?: Fa
 function page(data: string) {
     return `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Bushwhack test report</title>
+<title>Bushwack test report</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f5f7f9;color:#162833;font:15px/1.45 system-ui;overflow-wrap:anywhere}
@@ -140,7 +140,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
   #failure{padding:10px}.toolbar{gap:7px}.controls button{padding:5px 10px}
 }
 </style>
-<header><strong>Bushwhack</strong><span id="title"></span><div id="totals"></div></header>
+<header><strong>Bushwack</strong><span id="title"></span><div id="totals"></div></header>
 <main>
 <aside>
   <details id="scenarioPanel" open><summary>Scenarios <span id="count"></span></summary><nav aria-label="Scenarios" id="scenarios"></nav></details>
@@ -159,7 +159,7 @@ pre{white-space:pre-wrap}a{color:#145d5b}
       <button id="next" aria-label="Next step" title="Next step (→)">→</button>
     </div>
   </div>
-  <img alt="Recorded screen" id="screen"><p id="blank">No screenshot was recorded for this step.</p><p id="info"></p><p id="waited">This already held before the last action, so Bushwhack waited for the page to go quiet. To save the wait, expect something the action changes.</p><pre id="events"></pre>
+  <img alt="Recorded screen" id="screen"><p id="blank">No screenshot was recorded for this step.</p><p id="info"></p><p id="waited">This already held before the last action, so Bushwack waited for the page to go quiet. To save the wait, expect something the action changes.</p><pre id="events"></pre>
   <details><summary>Replay steps</summary><pre id="code"></pre><a id="download" download="steps.json">Download steps as JSON</a></details>
 </article>
 </main>
@@ -169,7 +169,7 @@ const get = id => document.getElementById(id);
 const {title,scenarios} = JSON.parse(get("result").textContent);
 const compact = matchMedia("(max-width:760px)");
 const failures = scenarios.filter(scenario => scenario.failureIndex >= 0);
-document.title = title + " · Bushwhack";
+document.title = title + " · Bushwack";
 get("title").textContent = title;
 get("count").textContent = scenarios.length;
 get("totals").textContent = (scenarios.length - failures.length) + " passed";

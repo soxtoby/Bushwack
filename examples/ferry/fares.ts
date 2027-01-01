@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { always, button, click, expectVisible, noConsoleErrors, noFailedRequests, noPageErrors, rule, text } from "bushwhack";
+import { always, button, click, expectVisible, noConsoleErrors, noFailedRequests, noPageErrors, rule, text } from "bushwack";
 
 export let childFareBug = "?bug=child-fare";
 

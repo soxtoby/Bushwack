@@ -37,7 +37,7 @@ export function createFiles(): Files {
     };
 
     async function write(fileName: string, contents: string | Uint8Array) {
-        directory ??= mkdtemp(join(tmpdir(), "bushwhack-"));
+        directory ??= mkdtemp(join(tmpdir(), "bushwack-"));
         let path = join(await directory, String(written++), basename(fileName));
         await mkdir(join(path, ".."));
         await writeFile(path, contents);

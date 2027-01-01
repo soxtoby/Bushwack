@@ -17,7 +17,7 @@ export function hiddenControls() {
 }
 
 export function controls(): Control[] {
-    let watched = window.bushwhackWatch.locators.map(locator => new Set(query(locator)));
+    let watched = window.bushwackWatch.locators.map(locator => new Set(query(locator)));
     let locate = createFinder();
 
     return selectAll(selector).flatMap(element => {

@@ -57,7 +57,7 @@ function findSurroundings() {
 }
 
 function findHidden() {
-    let { drags } = window.bushwhackWatch;
+    let { drags } = window.bushwackWatch;
     return new Set([...hiddenControls(), ...drags ? hiddenHandles(drags) : []]);
 }
 

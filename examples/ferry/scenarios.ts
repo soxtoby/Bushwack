@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
-import { after, browser, button, click, type Config, disabled, eventually, expectVisible, field, fill, htmlReport, rule, type Rule, role, text, type Trace, visible, when } from "bushwhack";
-import { webview } from "bushwhack/bun";
+import { after, browser, button, click, type Config, disabled, eventually, expectVisible, field, fill, htmlReport, rule, type Rule, role, text, type Trace, visible, when } from "bushwack";
+import { webview } from "bushwack/bun";
 import { childFareBug, groups, sharedRules } from "./fares.js";
 import { serveFerry } from "./server.js";
 

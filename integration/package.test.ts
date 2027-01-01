@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 test("The installed package supplies types and drives Chrome from Bun and Node", async () => {
     // Keep the consumer outside the checkout so source aliases and local dependencies cannot mask missing files.
-    let directory = await mkdtemp(join(tmpdir(), "bushwhack-consumer-"));
+    let directory = await mkdtemp(join(tmpdir(), "bushwack-consumer-"));
     // Only the parent test process should attach to VS Code's Bun inspector.
     let { BUN_INSPECT, ...env } = process.env;
     let server = Bun.serve({
@@ -18,15 +18,15 @@ test("The installed package supplies types and drives Chrome from Bun and Node",
     });
 
     try {
-        await $`bun pm pack --filename ${join(directory, "bushwhack.tgz")}`.env(env).quiet();
+        await $`bun pm pack --filename ${join(directory, "bushwack.tgz")}`.env(env).quiet();
         await writeFile(join(directory, "package.json"), JSON.stringify({
             private: true,
             type: "module",
-            dependencies: { bushwhack: "file:./bushwhack.tgz" }
+            dependencies: { bushwack: "file:./bushwack.tgz" }
         }));
         await writeFile(join(directory, "consumer.mjs"), `
-            import { browser, button, click, expectVisible, text } from "bushwhack";
-            import { webview } from "bushwhack/bun";
+            import { browser, button, click, expectVisible, text } from "bushwack";
+            import { webview } from "bushwack/bun";
 
             let ui = browser({ driver: webview(), url: ${JSON.stringify(server.url.href)} });
             await ui.run([click(button("Go")), expectVisible(text("123"))]);

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { always, browser, button, click, expectVisible, noFailedRequests, rule, text } from "bushwhack";
-import { webview } from "bushwhack/bun";
+import { always, browser, button, click, expectVisible, noFailedRequests, rule, text } from "bushwack";
+import { webview } from "bushwack/bun";
 
 // Chrome treats localhost and 127.0.0.1 as separate sites.
 let partner = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: servePartner });

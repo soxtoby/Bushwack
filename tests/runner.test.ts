@@ -3,7 +3,7 @@ import * as fc from "fast-check";
 import {
     type Action, always, browser, button, click, type Condition, type Control, type Diagnostic, type Driver, type Navigation, type NetworkChange, type Observation, eventually, expectState, expectVisible,
     field, fill, hidden, noFailedRequests, press, reload, requestsExcept, type Result, rule, settled, text
-} from "bushwhack";
+} from "bushwack";
 import { capture } from "./capture.js";
 
 let go = click(button("Go"));

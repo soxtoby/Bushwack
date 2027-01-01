@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import {
     always, browser, button, click, expectPage, expectVisible, link, noFailedRequests, offline, online, open, reload, respond, rule, text
-} from "bushwhack";
-import { webview } from "bushwhack/bun";
+} from "bushwack";
+import { webview } from "bushwack/bun";
 import { matchesRequest } from "../src/respond.js";
 import { capture } from "./capture.js";
 

@@ -24,7 +24,7 @@ export function gestures(wanted: Wanted, controls: readonly Control[]): Gesture[
     });
 
     function matchesOf(element: HTMLElement) {
-        watched ??= window.bushwhackWatch.locators.map(locator => new Set(query(locator)));
+        watched ??= window.bushwackWatch.locators.map(locator => new Set(query(locator)));
         return watched.flatMap((set, index) => set.has(element) ? [index] : []);
     }
 }

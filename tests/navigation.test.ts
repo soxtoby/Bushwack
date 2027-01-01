@@ -3,8 +3,8 @@ import * as fc from "fast-check";
 import {
     always, back, browser, button, click, expectState, expectVisible, type Failure, field, fill, hasValue, hidden, link, noConsoleErrors, noFailedRequests, open, reload,
     rule, text
-} from "bushwhack";
-import { webview } from "bushwhack/bun";
+} from "bushwack";
+import { webview } from "bushwack/bun";
 import { capture } from "./capture.js";
 
 let partner = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => page("<p>Partner</p>") });

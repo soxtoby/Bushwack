@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { createServer as createInspector } from "node:net";
 import { test, expect } from "vitest";
-import { browser, button, click, expectVisible, text } from "bushwhack";
-import { webview } from "bushwhack/bun";
+import { browser, button, click, expectVisible, text } from "bushwack";
+import { webview } from "bushwack/bun";
 
 test("webview drives Chrome from Node without attaching to the test runner's inspector", async () => {
     let attached = false;

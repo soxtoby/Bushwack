@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { Failure } from "bushwhack";
+import { Failure } from "bushwack";
 import { correctFare } from "./fares.js";
 import { ferryScenarios, report, server } from "./scenarios.js";
 

@@ -6,8 +6,8 @@ import {
     after, always, browser, button, click, disabled, editable, eventually, expectState, expectVisible, field, fill,
     hasValue, hidden, htmlReport, never, next, noConsoleErrors, noFailedRequests, noPageErrors, readOnly, requestsExcept, role,
     link, press, rule, select, settled, type State, type Step, text, until, visible, when, within
-} from "bushwhack";
-import { webview } from "bushwhack/bun";
+} from "bushwack";
+import { webview } from "bushwack/bun";
 import { chromeBackend } from "../src/webview.js";
 import { capture } from "./capture.js";
 

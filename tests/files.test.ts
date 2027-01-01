@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import {
     after, always, browser, button, chooseFile, click, downloaded, eventually, expectDownload, expectVisible, field, file, type FileChoice, link, noPageErrors, type Result, rule, settled, text,
     type Verdict, visible
-} from "bushwhack";
-import { webview } from "bushwhack/bun";
+} from "bushwack";
+import { webview } from "bushwack/bun";
 import { capture } from "./capture.js";
 
 let server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: serve });
