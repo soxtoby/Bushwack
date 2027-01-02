@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A tap straight after a touch `drag` is no longer ignored. The drag now holds still before it lifts, so Chrome doesn't treat it as a fling.
+
 ## v0.1.2
 
 ### Added

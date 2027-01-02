@@ -60,6 +60,8 @@ async function dragByTouch(view: WebView, start: Point, end: Point, { modifiers 
         await touchTo(view, "touchMove", point, modifiers);
         await nextFrame(view);
     }
+    // Chrome takes a finger that lifts while moving fast as a fling, and the next tap would only stop that instead of clicking. Holding still for about 40 ms makes it forget the speed.
+    await Bun.sleep(80);
     await touchTo(view, "touchEnd", undefined, modifiers);
 }
 

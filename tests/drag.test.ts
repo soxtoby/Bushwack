@@ -22,6 +22,14 @@ describe("drag", () => {
         });
     }
 
+    test("leaves a touch screen ready for a tap straight after", async () => {
+        let sut = browser({ driver: phone, url: server.url.href + "crop" });
+        let crop = drag(button("Crop"), { x: 150, y: 75 });
+        let use = click(button("Use photo"));
+
+        await sut.run([crop, use, expectVisible(text("Used 1")), crop, use, expectVisible(text("Used 2")), crop, use, expectVisible(text("Used 3"))]);
+    });
+
     test("drops something that uses the browser's own dragging", async () => {
         let sut = browser({ driver, url: server.url.href + "board" });
 
@@ -186,7 +194,7 @@ describe("exploration", () => {
 });
 
 function serve(request: Request) {
-    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage(), "/copying": copyingPage(), "/grips": gripsPage(new URL(request.url).search.slice(1)) };
+    let pages: Record<string, string> = { "/list": listPage(), "/board": boardPage(), "/sliders": slidersPage(), "/tall": tallPage(), "/copying": copyingPage(), "/crop": cropPage(), "/grips": gripsPage(new URL(request.url).search.slice(1)) };
     return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">' + pages[new URL(request.url).pathname], {
         headers: { "content-type": "text/html" }
     });
@@ -320,6 +328,13 @@ function copyingPage() {
             basket.ondragover = event => { event.preventDefault(); event.dataTransfer.dropEffect = event.ctrlKey ? "copy" : "move"; note(event); };
             basket.ondrop = event => { note(event); document.querySelector("output").textContent = event.ctrlKey ? "Copied" : "Moved"; show(); };
         </script>`;
+}
+
+function cropPage() {
+    return `
+        <button style="touch-action: none; margin: 100px 0 300px">Crop</button><br>
+        <button onclick="document.querySelector('p').textContent = 'Used ' + ++uses">Use photo</button><p></p>
+        <script>let uses = 0;</script>`;
 }
 
 function slidersPage() {
