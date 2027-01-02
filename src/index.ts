@@ -289,8 +289,10 @@ async function execute(config: Config, session: Session, monitor: Monitor, trace
     async function act(action: Action) {
         startFrame(action);
         let trigger = await perform(action, timeoutMs);
-        if (!trigger)
-            throw new Error("No actionable match for " + JSON.stringify(action.target));
+        if (!trigger) {
+            let obstacle = await session.obstacle?.();
+            throw new Error("No actionable match for " + JSON.stringify(action.target) + (obstacle ? ": " + obstacle : ""));
+        }
         if (trigger.shortfall)
             throw new Error(trigger.shortfall + " for " + JSON.stringify(action.target));
 

@@ -27,11 +27,12 @@ export interface TabSetup extends Omit<Setup, "respond"> {
 }
 
 /** A browser tab that can serve one session after another. Its process and page script stay warm in between, which makes opening the next page much faster. */
-export interface Tab extends Omit<Session, "open"> {
+export interface Tab extends Omit<Session, "open" | "obstacle"> {
     /** Every open sets the screen, so a tab does not keep the one its last session had. */
     open(url: string, watch: Watch, allowedOrigins: readonly string[], setup: TabSetup, screen: ScreenOptions): Promise<void>;
     /** Starts abandoning the current page. The next `open` waits for that, or uses a new tab if the page will not go. */
     leave(): void;
+    obstacle(): Promise<string | undefined>;
 }
 
 /** Opens a tab in this process's Chrome. Bun launches that once, so every tab in a process needs the same `args`. */
@@ -54,6 +55,7 @@ export function createTab(args: readonly string[]): Tab {
     let pageOrigin = "";
     /** Counts how often the page has moved, by replacing its document or by going to another address within it. */
     let arrivals = { newDocument: 0, sameDocument: 0 };
+    let obstacle: string | undefined;
 
     return {
         async open(url, watch, allowedOrigins, setup, screen) {
@@ -117,11 +119,19 @@ export function createTab(args: readonly string[]): Tab {
             };
         },
         async perform(action, waitMs) {
-            if ("target" in action)
-                return perform(view!, action, waitMs, !!currentScreen?.touch);
+            obstacle = undefined;
+            if ("target" in action) {
+                let outcome = await perform(view!, action, waitMs, !!currentScreen?.touch);
+                if (!outcome || "timeMs" in outcome)
+                    return outcome;
+
+                obstacle = outcome.obstacle;
+                return null;
+            }
 
             return isNavigation(action) ? navigate(view!, action, waitMs, arrivals) : changeNetwork(action);
         },
+        obstacle: async () => obstacle,
         evaluate: script => view!.evaluate(script),
         screenshot: () => view!.screenshot({ encoding: "base64" }),
         leave() {
@@ -528,7 +538,11 @@ function isWithinDocument(currentUrl: string, nextUrl: string) {
     return nextUrl.includes("#") && nextUrl.split("#")[0] == currentUrl.split("#")[0];
 }
 
-async function perform(view: WebView, action: Action, waitMs: number, touch: boolean) {
+interface Obstacle {
+    obstacle: string;
+}
+
+async function perform(view: WebView, action: Action, waitMs: number, touch: boolean): Promise<Trigger | Obstacle | null> {
     if (touch && action.kind == "rightClick")
         // Chrome only sends a page `contextmenu` for a real finger, so holding a simulated one would test nothing.
         throw new Error("Cannot right-click on a touch screen");
@@ -540,21 +554,22 @@ async function perform(view: WebView, action: Action, waitMs: number, touch: boo
         await untilTapsAreSeparate();
 
     let deadlineMs = Date.now() + waitMs;
-    let target: Trigger & Point & { end?: Point; native: boolean } | null = null;
+    let target: Trigger & Point & { end?: Point; native: boolean } | Obstacle | null;
     do {
+        target = null;
         try {
             target = await view.evaluate("window.bushwack.prepare(" + JSON.stringify(action) + ")");
         } catch (error) {
             // Two elements can match while one replaces the other, and a page can navigate, so only a lasting problem is an error.
-            if (Date.now() >= deadlineMs)
+            if (Date.now() >= deadlineMs && !isNavigationError(error))
                 throw error;
         }
-        if (!target)
+        if (!target || "obstacle" in target)
             await Bun.sleep(4);
-    } while (!target && Date.now() < deadlineMs);
+    } while ((!target || "obstacle" in target) && Date.now() < deadlineMs);
 
-    if (!target)
-        return null;
+    if (!target || "obstacle" in target)
+        return target;
 
     if (action.kind == "choose")
         return { ...target, shortfall: await chooseFiles(view, action.files, () => press(view, target, { touch })) };

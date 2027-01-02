@@ -168,6 +168,7 @@ function subprocess(args: readonly string[]): PooledTab {
         },
         read: (...args) => call("read", ...args),
         perform: (...args) => call("perform", ...args),
+        obstacle: () => call("obstacle"),
         evaluate: (...args) => call("evaluate", ...args),
         screenshot: () => call("screenshot"),
         leave() {

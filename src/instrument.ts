@@ -18,6 +18,8 @@ declare global {
     }
 }
 
+// A `beforeLoad` script can replace the page's clock, which would leave an action waiting for a frame that never comes.
+let requestFrame = window.requestAnimationFrame.bind(window);
 let previous: string | undefined;
 let active = false;
 let afterAction = false;
@@ -184,7 +186,25 @@ function evaluate(kind: Condition["kind"], elements: HTMLElement[]) {
     }
 }
 
-function prepare(action: Action) {
+interface Target {
+    element: HTMLElement;
+    /** Present if files are set on a field directly instead of by pressing something. */
+    fileInput?: HTMLInputElement;
+}
+
+interface Place extends Point {
+    /** Where a drag ends. */
+    end?: Point;
+    moving: boolean;
+}
+
+interface Point {
+    x: number;
+    y: number;
+}
+
+/** Gets the target ready and returns how to act on it, or what stands in the way if that is worth telling, or null if it is not there or not usable. */
+async function prepare(action: Action) {
     if (!document.body)
         return null;
 
@@ -195,6 +215,29 @@ function prepare(action: Action) {
     if (!scriptsRan)
         return null;
 
+    let target = findTarget(action);
+    let place = target && findPlace(action, target, { scroll: true });
+    if (target && place && !place.moving && isPressed(action, target)) {
+        // What just changed on the page can start to move only after the next layout, so only the frame after that shows whether it will.
+        await nextFrame();
+        let earlierPlace = findPlace(action, target);
+        await nextFrame();
+        target = findTarget(action);
+        place = target && findPlace(action, target);
+        if (place && earlierPlace)
+            place.moving ||= !isSamePlace(place, earlierPlace);
+        else
+            place = undefined;
+        sample();
+    }
+
+    if (!target || !place)
+        return null;
+
+    return place.moving ? { obstacle: "it was still moving" } : begin(action, target, place);
+}
+
+function findTarget(action: Action): Target | undefined {
     let found = query(action.target);
     let fileInputs = action.kind == "choose" ? found.filter(isFileInput) : [];
     let elements = fileInputs.length ? fileInputs : found.filter(isVisible);
@@ -203,23 +246,78 @@ function prepare(action: Action) {
 
     let element = elements[0];
     // Something disabled can still explain itself while the mouse is over it.
-    if (!element || isDisabled(element) && action.kind != "hover" || action.kind == "fill" && textField(element)?.readOnly)
-        return null;
+    let unusable = !element || isDisabled(element) && action.kind != "hover" || action.kind == "fill" && textField(element)?.readOnly;
+    return unusable ? undefined : { element: element!, fileInput: fileInputs[0] };
+}
 
-    window.bushwack.fileInput = fileInputs[0];
-    let point = (fileInputs[0] ? standIns(fileInputs[0]) : [element]).map(reach).find(reached => reached);
-    if (!point)
-        return null;
+/** Everything else reaches its target without the mouse or a finger, so it does not matter where that is. */
+function isPressed({ kind }: Action, { fileInput }: Target) {
+    return !["fill", "press", "select"].includes(kind) && !fileInput;
+}
 
-    let end = action.kind == "drag" ? findDragEnd(element, action.to) : undefined;
-    if (action.kind == "drag") {
-        // Making room for the end can scroll the start.
-        point = centerOf(element);
-        if (!end || !isOnScreen(point) || !isOnScreen(end))
-            return null;
+/** Finds where a user could press the target, and where to drag it. */
+function findPlace(action: Action, { element, fileInput }: Target, { scroll = false } = {}): Place | undefined {
+    let reached = (fileInput ? standIns(fileInput) : [element]).flatMap(shown => reach(shown, scroll) ?? []);
+    let start = reached.find(({ moving }) => !moving) ?? reached[0];
+    if (!start || action.kind != "drag")
+        return start;
+
+    let end = findDragEnd(element, action.to, scroll);
+    // Making room for the end can scroll the start.
+    let point = centerOf(element);
+    let moving = start.moving || !!end?.moving;
+    return end && (moving || isOnScreen(point) && isOnScreen(end)) ? { ...point, end: { x: end.x, y: end.y }, moving } : undefined;
+}
+
+/** Returns the center of an element, or nothing if a user could not press it there. */
+function reach(element: HTMLElement, scroll: boolean): Place | undefined {
+    if (scroll)
+        element.scrollIntoView({ block: "center", behavior: "instant" });
+
+    let point = centerOf(element);
+    let moving = isMoving(element);
+    return moving || contains(element, elementAt(point.x, point.y)) ? { ...point, moving } : undefined;
+}
+
+function findDragEnd(element: HTMLElement, to: Locator | Offset, scroll: boolean): Place | undefined {
+    if (!("by" in to)) {
+        let { x, y } = centerOf(element);
+        let clamp = (value: number, limit: number) => Math.min(Math.max(value, 0), limit - 1);
+        return { x: clamp(x + to.x, innerWidth), y: clamp(y + to.y, innerHeight), moving: false };
     }
 
-    let trigger = { ...point, end, native: closest(element, "[draggable=true]") != null, matches: matches(element), timeMs: now() };
+    let places = query(to).filter(isVisible);
+    if (places.length > 1)
+        throw new Error("Ambiguous locator " + JSON.stringify(to));
+
+    let place = places[0];
+    if (!place)
+        return;
+
+    if (scroll && !isOnScreen(centerOf(place)))
+        place.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+
+    return { ...centerOf(place), moving: isMoving(place) };
+}
+
+/** Only compares the points to press, so something that grows or turns around its center can be used at any time. */
+function isSamePlace(place: Place, other: Place) {
+    return isSamePoint(place, other) && (!place.end || !other.end || isSamePoint(place.end, other.end));
+}
+
+/** Chrome rounds the position and size of something that changes size, so its center seems to move by a tiny amount. */
+function isSamePoint(point: Point, other: Point) {
+    return Math.abs(point.x - other.x) < 0.01 && Math.abs(point.y - other.y) < 0.01;
+}
+
+function nextFrame() {
+    return new Promise(requestFrame);
+}
+
+/** Notes that the action starts now, and does the parts that the page's own scripts can do. */
+function begin(action: Action, { element, fileInput }: Target, { x, y, end }: Place) {
+    window.bushwack.fileInput = fileInput;
+    let trigger = { x, y, end, native: closest(element, "[draggable=true]") != null, matches: matches(element), timeMs: now() };
     lastTarget = element;
     afterAction = true;
     if (window.bushwackWatch.gestures?.hover)
@@ -247,34 +345,6 @@ function prepare(action: Action) {
         }
     }
     return trigger;
-}
-
-/** Scrolls to an element and returns its center, or nothing if a user could not press it there. */
-function reach(element: HTMLElement) {
-    element.scrollIntoView({ block: "center", behavior: "instant" });
-    let { x, y } = centerOf(element);
-    return !isMoving(element) && contains(element, elementAt(x, y)) ? { x, y } : undefined;
-}
-
-function findDragEnd(element: HTMLElement, to: Locator | Offset) {
-    if (!("by" in to)) {
-        let { x, y } = centerOf(element);
-        let clamp = (value: number, limit: number) => Math.min(Math.max(value, 0), limit - 1);
-        return { x: clamp(x + to.x, innerWidth), y: clamp(y + to.y, innerHeight) };
-    }
-
-    let places = query(to).filter(isVisible);
-    if (places.length > 1)
-        throw new Error("Ambiguous locator " + JSON.stringify(to));
-
-    let place = places[0];
-    if (!place || isMoving(place))
-        return;
-
-    if (!isOnScreen(centerOf(place)))
-        place.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-
-    return centerOf(place);
 }
 
 function isOnScreen({ x, y }: { x: number; y: number }) {

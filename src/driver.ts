@@ -91,6 +91,8 @@ export interface Session {
     read(discover: boolean): Promise<Reading>;
     /** Resolves to null if the target cannot be acted on, or no page is reached, within `waitMs`. An address to open is always absolute, and so are the paths of files to choose. */
     perform(action: Action | Navigation | NetworkChange, waitMs: number): Promise<Trigger | null>;
+    /** Why the last action could not be performed, if there is more to say than that its target was not there or not usable. */
+    obstacle?(): Promise<string | undefined>;
     evaluate(script: string): Promise<unknown>;
     screenshot(): Promise<string>;
     close(): Promise<void>;

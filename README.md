@@ -111,7 +111,7 @@ test("Book a ferry", async () => {
 }, 15_000);
 ```
 
-You don't need to add waits. Actions wait for their target to be ready, and expectations wait for their condition to hold. Each run starts with a fresh page and no cookies or stored data.
+You don't need to add waits. Actions wait for their target to be ready and to stop moving, and expectations wait for their condition to hold. Each run starts with a fresh page and no cookies or stored data.
 
 The three built-in rules are a good default. Without them, console errors, failed requests and uncaught exceptions are ignored.
 
@@ -611,6 +611,7 @@ Links, embedded pages and WebSockets to other origins aren't blocked. Use `exclu
 
 - Bushwack drives the browser with [Bun's WebView](https://bun.sh/docs/runtime/webview), which is still experimental. If a new Bun version causes trouble, go back to the previous one and [report it](https://github.com/soxtoby/Bushwack/issues).
 - Text that appears and disappears very quickly can be missed.
+- Something that never stops moving can't be clicked, hovered over or dragged, and exploration leaves it alone. Use `press(target, "Enter")`, which works wherever the target is, or stop the animation in a `beforeLoad` script. Changing size or turning on the spot is fine.
 - A seed repeats the generated choices, but page timing can still change what exploration finds. Use the replay line to repeat a failure.
 - Tests running at the same time each get their own Chrome. Limit how many run at once if your machine struggles.
 

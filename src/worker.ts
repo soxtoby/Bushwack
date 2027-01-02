@@ -35,6 +35,7 @@ async function operate(method: string, args: any[]) {
         case "open": return tab.open(args[0], args[1], args[2], { ...args[3], respond: args[3].respond ? ask : undefined }, args[4]);
         case "read": return tab.read(args[0]);
         case "perform": return tab.perform(args[0], args[1]);
+        case "obstacle": return tab.obstacle();
         case "evaluate": return tab.evaluate(args[0]);
         case "screenshot": return tab.screenshot();
         case "leave": return tab.leave();

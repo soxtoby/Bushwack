@@ -2,8 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Custom drivers can have an `obstacle` method that says why the last action could not be performed, which is added to the error.
+
+### Changed
+
+- An action on something that never stops moving, such as in an endless animation, now fails and says why instead of possibly missing it. Exploration leaves it alone.
+
 ### Fixed
 
+- Clicks, hovers, drags and file buttons no longer miss a target that is moving or about to move. They wait until it has stayed in the same place for a frame, which adds about 30 ms to each.
 - A tap straight after a touch `drag` is no longer ignored. The drag now holds still before it lifts, so Chrome doesn't treat it as a fling.
 
 ## v0.1.2
